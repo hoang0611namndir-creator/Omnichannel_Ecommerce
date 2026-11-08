@@ -27,3 +27,14 @@ management:
     web:
       exposure:
         include: health,info
+# Ghi correlationId vào mọi dòng log
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"
+
+# common-lib
+omni:
+  outbox:
+    enabled: false
+  inbox:
+    enabled: false

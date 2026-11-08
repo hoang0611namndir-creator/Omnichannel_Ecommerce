@@ -33,7 +33,7 @@
 
 | Hạng mục | Quyết định |
 |---|---|
-| Backend | Java 21, **Spring Boot 4.1.2** (project tạo từ Initializr, starter kiểu Boot 4: `spring-boot-starter-webmvc`, `spring-boot-starter-flyway`...). Parent POM vẫn khai `spring-cloud.version=2024.0.0` (dòng cho Boot 3.4) → **phải đổi sang bản Spring Cloud tương thích Boot 4.1 trước khi làm Gateway** |
+| Backend | Java 21, **Spring Boot 4.0.9 + Spring Cloud 2025.1.4** (cặp ổn định; Spring Cloud cho Boot 4.1 — 2026.0 — mới có RC). Starter kiểu Boot 4: `spring-boot-starter-webmvc`, `spring-boot-starter-flyway`... **Jackson 3** (`tools.jackson.databind`, annotation vẫn `com.fasterxml.jackson.annotation`). Mọi module dùng version 0.1.0 của parent (jar: `<service>-0.1.0.jar`) |
 | Build tool | **Maven** (monorepo multi-module, parent POM ở gốc) |
 | Frontend | React + Vite (web responsive, không làm mobile native); Ant Design cho admin |
 | Database | **PostgreSQL 16 cho tất cả** (1 container, 5 database riêng, 5 user riêng). Dùng **JSONB** thay MongoDB, **full-text search Postgres** thay Elasticsearch |
@@ -138,11 +138,15 @@ src/main/resources/db/migration/V1__init.sql
 ```
 Package gốc: `com.omni.identity`, `com.omni.catalog`, `com.omni.order`, `com.omni.payment`, `com.omni.notification`.
 
-### `common-lib` (chỉ hạ tầng kỹ thuật + hợp đồng event, KHÔNG chứa entity nghiệp vụ)
-`api/` (ApiResponse, ErrorResponse, ErrorCode, BusinessException, GlobalExceptionHandler, PageResponse) ·
-`web/` (CorrelationIdFilter, RestClientConfig) · `security/` (JwtAuthFilter, AuthUser, Roles) ·
-`event/` (EventEnvelope, EventTypes, payload/*) · `outbox/` (OutboxEvent, OutboxService, OutboxPublisher @Scheduled) ·
-`inbox/` (ProcessedEvent, IdempotentConsumer) · `idempotency/` (IdempotencyKeyFilter) · `audit/` · `messaging/RabbitConfig`.
+### `common-lib` (chỉ hạ tầng kỹ thuật + hợp đồng event, KHÔNG chứa entity nghiệp vụ) — ĐÃ CÓ
+Nạp vào service bằng **auto-configuration** (`META-INF/spring/...AutoConfiguration.imports`), service chỉ cần thêm dependency.
+- `api/`: `ErrorCode` (interface, service tự tạo enum riêng), `CommonErrorCode`, `ErrorResponse`, `BusinessException`, `GlobalExceptionHandler`, `PageResponse`. (Không dùng wrapper ApiResponse — trả DTO trực tiếp.)
+- `web/`: `CorrelationId` (MDC), `CorrelationIdFilter` (header `X-Correlation-Id`, chạy trước Security). Log in `[correlationId]` qua `logging.pattern.level`.
+- `event/`: `EventEnvelope<T>` (record), `EventTypes`. `messaging/Messaging`: hằng exchange + `queueWithDlq(queue, routingKeys...)` trả `Declarables`. Auto-config khai báo `ecommerce.events`, `ecommerce.dlx` + `JacksonJsonMessageConverter`.
+- `outbox/`: `OutboxService.append(...)` (JdbcTemplate, `Propagation.MANDATORY` — phải gọi trong transaction nghiệp vụ), `OutboxPublisher` (@Scheduled, `FOR UPDATE SKIP LOCKED`, publisher confirm, quá `maxAttempts` → FAILED). Bật bằng `omni.outbox.enabled=true` (identity, catalog, order, payment) + `spring.rabbitmq.publisher-confirm-type: correlated`.
+- `inbox/IdempotentConsumer.runOnce(eventId, consumer, action)`: INSERT `processed_events` ON CONFLICT DO NOTHING + xử lý cùng transaction. Bật bằng `omni.inbox.enabled=true` (order, payment).
+- Dùng JdbcTemplate (không JPA entity) để khỏi phải `@EntityScan` ở service.
+- **Chưa có:** `security/` (JwtAuthFilter, AuthUser, Roles — làm cùng Identity), `idempotency/` (Idempotency-Key — làm cùng tạo đơn), `audit/`, set correlationId vào MDC khi nhận message ở listener. Notification không có bảng outbox/processed_events → dùng `notification_logs UNIQUE(event_id, channel)`.
 
 ---
 
@@ -274,7 +278,7 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 
 | Tuần | Mục tiêu | Trạng thái |
 |---|---|---|
-| 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + **khung 5 service chạy được: xong**. common-lib, Gateway: **chưa** |
+| 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + **common-lib: xong**. Gateway: **chưa** |
 | 2 | Identity (JWT, refresh xoay vòng, RBAC, địa chỉ), Catalog (CRUD, ảnh MinIO, tìm kiếm), giỏ hàng, giữ kho, FE cơ bản | Chưa |
 | 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | Chưa |
 | 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
@@ -284,8 +288,8 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 2. ~~Tạo 5 project, mvnw ở gốc, đổi package `com.omni.<x>` + class `<X>Application`~~ — xong.
 3. ~~`V1__init.sql`, `application.yml`, `SecurityConfig` tạm (identity/catalog/order/payment)~~ — xong.
 4. ~~Chạy 5 service, health UP, Flyway OK~~ — xong. Build: `.\mvnw.cmd clean package -DskipTests`.
-5. ~~`.gitignore`, `git init`~~ — xong. **Còn: commit `v0.1`.**
-6. Đổi `spring-cloud.version` cho hợp Boot 4.1, rồi tạo `common-lib` (api/, web/, event/, outbox/, inbox/ trước), bật module trong parent POM.
+5. ~~`.gitignore`, `git init`, commit v0.1~~ — xong.
+6. ~~Boot 4.0.9 + Spring Cloud 2025.1.4; `common-lib` (api/web/event/messaging/outbox/inbox)~~ — xong, đã chạy thử: lỗi 404 đúng format + correlationId, exchange có trên RabbitMQ, outbox của identity publish đúng envelope.
 7. Tạo `services/gateway` (Spring Cloud Gateway, routes `/api/v1/auth|users → 8081`, `/catalog → 8082`, `/cart|orders|inventory → 8083`, `/payments|webhooks → 8084`, CORS allowlist, rate limit Redis).
 8. Identity: đăng ký, đăng nhập JWT, refresh token xoay vòng, RBAC, địa chỉ, phát `user.registered`.
 9. Tiếp theo theo kế hoạch tuần 2–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.

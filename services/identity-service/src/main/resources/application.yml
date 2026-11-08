@@ -21,9 +21,21 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USER:omni}
     password: ${RABBITMQ_PASSWORD:omni_pw}
+    publisher-confirm-type: correlated   # Outbox chỉ đánh dấu PUBLISHED khi broker xác nhận
 
 management:
   endpoints:
     web:
       exposure:
         include: health,info
+# Ghi correlationId vào mọi dòng log
+logging:
+  pattern:
+    level: "%5p [%X{correlationId:-}]"
+
+# common-lib
+omni:
+  outbox:
+    enabled: true
+  inbox:
+    enabled: false

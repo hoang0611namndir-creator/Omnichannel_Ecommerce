@@ -16,7 +16,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
+        <version>4.0.9</version>
         <relativePath/>
     </parent>
 
@@ -30,11 +30,12 @@
     <properties>
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <spring-cloud.version>2024.0.0</spring-cloud.version>
+        <spring-cloud.version>2025.1.4</spring-cloud.version> <!-- 2025.1.x = Boot 4.0.x -->
     </properties>
 
     <modules>
-        <!-- Thêm sau:  <module>common-lib</module>  và  <module>services/gateway</module> -->
+        <module>common-lib</module>
+        <!-- Thêm sau: <module>services/gateway</module> -->
         <module>services/identity-service</module>
         <module>services/catalog-service</module>
         <module>services/order-inventory-service</module>

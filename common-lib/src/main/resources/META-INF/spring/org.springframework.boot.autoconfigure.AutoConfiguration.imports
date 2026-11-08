@@ -1,0 +1,3 @@
+com.omni.common.autoconfig.CommonWebAutoConfiguration
+com.omni.common.autoconfig.CommonMessagingAutoConfiguration
+com.omni.common.autoconfig.OutboxAutoConfiguration
