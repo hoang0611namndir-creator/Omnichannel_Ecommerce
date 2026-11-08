@@ -37,5 +37,12 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-amqp</artifactId>
         </dependency>
+        <!-- Xác thực JWT. optional: service nào cần (identity/catalog/order/payment) tự khai báo starter này;
+             notification không có Spring Security nên phần security/ không được nạp. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
+            <optional>true</optional>
+        </dependency>
     </dependencies>
 </project>

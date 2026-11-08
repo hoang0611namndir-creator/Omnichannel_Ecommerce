@@ -43,8 +43,12 @@ spring:
               predicates:
                 - Path=/api/v1/payments/**,/api/v1/webhooks/**
 
-# Rate limit (token bucket trên Redis) — xem RateLimitFilter
 omni:
+  # Cùng secret với Identity: Gateway chặn sớm token sai/hết hạn (service vẫn tự kiểm tra lại)
+  jwt:
+    secret: ${JWT_SECRET}
+    issuer: ${JWT_ISSUER:omni-identity}
+  # Rate limit theo cửa sổ thời gian trên Redis — xem RateLimitWebFilter
   rate-limit:
     default-per-second: ${RATE_LIMIT_DEFAULT_PER_SECOND:100}
     login-per-minute: ${RATE_LIMIT_LOGIN_PER_MINUTE:10}

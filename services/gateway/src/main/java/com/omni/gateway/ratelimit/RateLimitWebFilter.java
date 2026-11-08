@@ -1,5 +1,6 @@
 package com.omni.gateway.ratelimit;
 
+import com.omni.gateway.security.JwtRelayWebFilter;
 import com.omni.gateway.web.CorrelationIdWebFilter;
 import com.omni.gateway.web.ErrorResponseWriter;
 import org.slf4j.Logger;
@@ -26,7 +27,7 @@ import java.time.Duration;
  *   <li>{@code POST /api/v1/auth/login}: {@code omni.rate-limit.login-per-minute} lần/phút/client — chống dò mật khẩu.</li>
  *   <li>Mọi {@code /api/**} khác: {@code omni.rate-limit.default-per-second} lần/giây/client.</li>
  * </ul>
- * Client hiện xác định theo IP; khi có JWT sẽ ưu tiên user id.
+ * Client = user id nếu có JWT hợp lệ, không thì theo IP.
  * Redis lỗi → cho qua (fail-open) để không làm sập cả hệ thống chỉ vì rate limit.
  */
 @Component
@@ -62,7 +63,7 @@ public class RateLimitWebFilter implements WebFilter, Ordered {
                 ? new Policy("login", loginPerMinute, Duration.ofMinutes(1))
                 : new Policy("default", defaultPerSecond, Duration.ofSeconds(1));
         long window = System.currentTimeMillis() / policy.window().toMillis();
-        String key = "rl:" + policy.name() + ":" + clientKey(request) + ":" + window;
+        String key = "rl:" + policy.name() + ":" + clientKey(exchange) + ":" + window;
 
         return redis.opsForValue().increment(key)
                 .flatMap(count -> count == 1
@@ -85,8 +86,13 @@ public class RateLimitWebFilter implements WebFilter, Ordered {
                 });
     }
 
-    private static String clientKey(ServerHttpRequest request) {
-        InetSocketAddress remote = request.getRemoteAddress();
+    /** Đã đăng nhập → theo user id (JwtRelayWebFilter đặt); khách → theo IP. */
+    private static String clientKey(ServerWebExchange exchange) {
+        Object userId = exchange.getAttribute(JwtRelayWebFilter.USER_ID_ATTR);
+        if (userId != null) {
+            return "user:" + userId;
+        }
+        InetSocketAddress remote = exchange.getRequest().getRemoteAddress();
         return remote != null && remote.getAddress() != null
                 ? "ip:" + remote.getAddress().getHostAddress()
                 : "ip:unknown";

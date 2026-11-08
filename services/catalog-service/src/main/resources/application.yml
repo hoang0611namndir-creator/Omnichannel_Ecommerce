@@ -39,3 +39,9 @@ omni:
     enabled: true
   inbox:
     enabled: false
+  # JWT: secret BẮT BUỘC lấy từ biến môi trường JWT_SECRET (CON-09)
+  jwt:
+    secret: ${JWT_SECRET}
+    issuer: ${JWT_ISSUER:omni-identity}
+    access-ttl: ${JWT_ACCESS_TTL:15m}
+    refresh-ttl: ${JWT_REFRESH_TTL:7d}

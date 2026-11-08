@@ -146,7 +146,10 @@ Nạp vào service bằng **auto-configuration** (`META-INF/spring/...AutoConfig
 - `outbox/`: `OutboxService.append(...)` (JdbcTemplate, `Propagation.MANDATORY` — phải gọi trong transaction nghiệp vụ), `OutboxPublisher` (@Scheduled, `FOR UPDATE SKIP LOCKED`, publisher confirm, quá `maxAttempts` → FAILED). Bật bằng `omni.outbox.enabled=true` (identity, catalog, order, payment) + `spring.rabbitmq.publisher-confirm-type: correlated`.
 - `inbox/IdempotentConsumer.runOnce(eventId, consumer, action)`: INSERT `processed_events` ON CONFLICT DO NOTHING + xử lý cùng transaction. Bật bằng `omni.inbox.enabled=true` (order, payment).
 - Dùng JdbcTemplate (không JPA entity) để khỏi phải `@EntityScan` ở service.
-- **Chưa có:** `security/` (JwtAuthFilter, AuthUser, Roles — làm cùng Identity), `idempotency/` (Idempotency-Key — làm cùng tạo đơn), `audit/`, set correlationId vào MDC khi nhận message ở listener. Notification không có bảng outbox/processed_events → dùng `notification_logs UNIQUE(event_id, channel)`.
+- `security/` (auto-config khi service có `spring-boot-starter-security-oauth2-resource-server`): `JwtProperties` (`omni.jwt.*`, secret bắt buộc ≥32 byte), `JwtDecoder` HS256 + kiểm issuer, claim `roles` → `ROLE_*`, `OmniSecurity.applyDefaults(http)` (stateless, CSRF off, Bearer JWT, 401/403 JSON), `AuthUser.current()` (id/email/roles từ JWT), `Roles`, `SecurityExceptionAdvice`. `SecurityConfig` mỗi service chỉ còn khai báo quy tắc phân quyền.
+- `ValidationMessages.properties`: thông báo validation tiếng Việt.
+- **Jackson 3**: field `boolean` nguyên thủy trong request record mà client không gửi → 400 → dùng `Boolean`.
+- **Chưa có:** `idempotency/` (Idempotency-Key — làm cùng tạo đơn), `audit/`, set correlationId vào MDC khi nhận message ở listener. Notification không có bảng outbox/processed_events → dùng `notification_logs UNIQUE(event_id, channel)`.
 
 ---
 
@@ -251,7 +254,7 @@ management:
 
 Notification thêm `spring.mail.host: ${MAIL_HOST:localhost}`, `port: ${MAIL_PORT:1025}`.
 
-Lưu ý: chạy từ IntelliJ **không nạp `.env`** (trong `.env` `POSTGRES_HOST=postgres` là tên trong Docker) → dùng mặc định `localhost`. Secret thật (VNPay…) dùng plugin EnvFile hoặc biến trong Run Configuration.
+Lưu ý: chạy từ IntelliJ **không nạp `.env`** (trong `.env` `POSTGRES_HOST=postgres` là tên trong Docker) → dùng mặc định `localhost`. Secret thật (VNPay…) dùng plugin EnvFile hoặc biến trong Run Configuration. **`JWT_SECRET` bắt buộc** cho gateway, identity, catalog, order, payment (thiếu → không khởi động được) — copy từ `.env` vào Run Configuration.
 
 Tạm thời mỗi service có Security cần `SecurityConfig` permit `/actuator/health`, stateless, CSRF off; JWT bổ sung sau.
 
@@ -278,7 +281,8 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 
 | Tuần | Mục tiêu | Trạng thái |
 |---|---|---|
-| 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + common-lib + **Gateway tối thiểu: xong**. Identity: **chưa** |
+| 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + common-lib + Gateway tối thiểu: xong |
+| 2 | (như trên) | **Identity: xong** (08/11). Catalog, giỏ hàng, giữ kho, FE: **chưa** |
 | 2 | Identity (JWT, refresh xoay vòng, RBAC, địa chỉ), Catalog (CRUD, ảnh MinIO, tìm kiếm), giỏ hàng, giữ kho, FE cơ bản | Chưa |
 | 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | Chưa |
 | 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
@@ -295,8 +299,14 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
    - `web/CorrelationIdWebFilter`: gán/chuyển `X-Correlation-Id`, **xóa header `X-User-*` client gửi** (đã kiểm tra bằng server echo). `web/GatewayErrorHandler` + `ErrorResponseWriter`: lỗi tại Gateway theo format chung (404 không có route, 503 service chết, 504 timeout). Boot 4 không còn `ErrorWebExceptionHandler` ở package cũ → implement thẳng `WebExceptionHandler` với `@Order(-2)`.
    - `ratelimit/RateLimitWebFilter`: đếm cửa sổ cố định trên Redis theo IP; `POST /api/v1/auth/login` 10 lần/phút, còn lại 100 lần/giây (env `RATE_LIMIT_*`); 429 có `Retry-After`; Redis lỗi → cho qua.
    - CORS allowlist `CORS_ALLOWED_ORIGINS` (đã thử: 5173 được, origin lạ 403).
-   - **Còn thiếu:** kiểm tra JWT + gắn `X-User-Id/X-User-Roles` (làm cùng Identity; khi đó rate limit theo user id), HTTPS (keystore qua env), circuit breaker Resilience4j, đưa vào `docker-compose.yml`.
-8. Identity: đăng ký, đăng nhập JWT, refresh token xoay vòng, RBAC, địa chỉ, phát `user.registered`.
+   - `security/JwtRelayWebFilter`: có Bearer → kiểm JWT (HS256, `JWT_SECRET`), sai → 401 JSON; đúng → gắn `X-User-Id`, `X-User-Roles` (chỉ để trace, service tự kiểm JWT) và rate limit theo user id. Không có token → cho qua (service quyết định).
+   - **Còn thiếu:** HTTPS (keystore qua env), circuit breaker Resilience4j, đưa vào `docker-compose.yml`.
+8. ~~Identity~~ — xong, đã chạy thử 21 kịch bản qua Gateway. Package: `auth/` (AuthController, AuthService, TokenService, RefreshToken), `user/` (User, UserController, UserService, UserRoleRepository JDBC), `address/`, `audit/AuditLogger` (JDBC), `IdentityErrorCode`.
+   - API: `POST /api/v1/auth/register|login|refresh|logout`; `GET|PATCH /users/me`, `PUT /users/me/password`; `/users/me/addresses` (GET, POST, PUT /{id}, POST /{id}/default, DELETE /{id}); ADMIN: `GET /users?q&page&size`, `GET /users/{id}`, `PUT /users/{id}/roles`.
+   - Access token JWT HS256 15 phút (claim sub, email, roles, iss, jti). Refresh token ngẫu nhiên 256 bit, DB lưu SHA-256, xoay vòng theo `family_id`; dùng lại token đã ROTATED → thu hồi cả family (`REFRESH_TOKEN_REUSED`). Hai request refresh cùng token song song → request sau bị coi là reuse (chấp nhận).
+   - Sai mật khẩu 5 lần → khóa 15 phút (423 `ACCOUNT_LOCKED`). Email không tồn tại vẫn chạy BCrypt giả (chống dò email). Đổi mật khẩu → thu hồi mọi refresh token.
+   - Đăng ký: email chuẩn hóa chữ thường, tự gán CUSTOMER, ghi outbox `user.registered` {userId, email, fullName, phone} + audit. Gán vai trò: ADMIN, audit trước/sau, không tự gỡ ADMIN của mình; vai trò mới có hiệu lực sau khi access token hết hạn/refresh.
+   - **Chưa làm (cố ý):** xác minh email + quên mật khẩu (bảng `one_time_tokens` đã có) → đăng ký đặt luôn `ACTIVE`; admin khóa/mở tài khoản; Swagger.
 9. Tiếp theo theo kế hoạch tuần 2–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.
 
 ### Payment (thiết kế đã thống nhất)
