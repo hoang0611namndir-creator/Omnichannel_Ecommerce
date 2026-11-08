@@ -112,7 +112,7 @@ Omnichannel_Ecommerce/
 │   └── <service>/V1__init.sql    (5 thư mục)
 ├── common-lib/                   ← CHƯA tạo
 ├── services/
-│   ├── gateway/                  ← CHƯA tạo
+│   ├── gateway/                  ← ĐÃ CÓ (bản tối thiểu, xem mục 10 bước 7)
 │   ├── identity-service/         ← có pom.xml, chưa có code
 │   ├── catalog-service/
 │   ├── order-inventory-service/
@@ -278,7 +278,7 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 
 | Tuần | Mục tiêu | Trạng thái |
 |---|---|---|
-| 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + **common-lib: xong**. Gateway: **chưa** |
+| 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + common-lib + **Gateway tối thiểu: xong**. Identity: **chưa** |
 | 2 | Identity (JWT, refresh xoay vòng, RBAC, địa chỉ), Catalog (CRUD, ảnh MinIO, tìm kiếm), giỏ hàng, giữ kho, FE cơ bản | Chưa |
 | 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | Chưa |
 | 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
@@ -290,7 +290,12 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 4. ~~Chạy 5 service, health UP, Flyway OK~~ — xong. Build: `.\mvnw.cmd clean package -DskipTests`.
 5. ~~`.gitignore`, `git init`, commit v0.1~~ — xong.
 6. ~~Boot 4.0.9 + Spring Cloud 2025.1.4; `common-lib` (api/web/event/messaging/outbox/inbox)~~ — xong, đã chạy thử: lỗi 404 đúng format + correlationId, exchange có trên RabbitMQ, outbox của identity publish đúng envelope.
-7. Tạo `services/gateway` (Spring Cloud Gateway, routes `/api/v1/auth|users → 8081`, `/catalog → 8082`, `/cart|orders|inventory → 8083`, `/payments|webhooks → 8084`, CORS allowlist, rate limit Redis).
+7. ~~Gateway tối thiểu~~ — xong, đã chạy thử. `services/gateway`, package `com.omni.gateway`, **Spring Cloud Gateway bản WebFlux** (`spring-cloud-starter-gateway-server-webflux`, cấu hình prefix `spring.cloud.gateway.server.webflux.*`), **không dùng common-lib**.
+   - Routes trong `application.yml` (URL service đổi bằng `IDENTITY_URL`, `CATALOG_URL`, `ORDER_URL`, `PAYMENT_URL`): `/api/v1/auth|users → 8081`, `/catalog → 8082`, `/cart|orders|inventory → 8083`, `/payments|webhooks → 8084`. Timeout kết nối 2s, phản hồi 10s.
+   - `web/CorrelationIdWebFilter`: gán/chuyển `X-Correlation-Id`, **xóa header `X-User-*` client gửi** (đã kiểm tra bằng server echo). `web/GatewayErrorHandler` + `ErrorResponseWriter`: lỗi tại Gateway theo format chung (404 không có route, 503 service chết, 504 timeout). Boot 4 không còn `ErrorWebExceptionHandler` ở package cũ → implement thẳng `WebExceptionHandler` với `@Order(-2)`.
+   - `ratelimit/RateLimitWebFilter`: đếm cửa sổ cố định trên Redis theo IP; `POST /api/v1/auth/login` 10 lần/phút, còn lại 100 lần/giây (env `RATE_LIMIT_*`); 429 có `Retry-After`; Redis lỗi → cho qua.
+   - CORS allowlist `CORS_ALLOWED_ORIGINS` (đã thử: 5173 được, origin lạ 403).
+   - **Còn thiếu:** kiểm tra JWT + gắn `X-User-Id/X-User-Roles` (làm cùng Identity; khi đó rate limit theo user id), HTTPS (keystore qua env), circuit breaker Resilience4j, đưa vào `docker-compose.yml`.
 8. Identity: đăng ký, đăng nhập JWT, refresh token xoay vòng, RBAC, địa chỉ, phát `user.registered`.
 9. Tiếp theo theo kế hoạch tuần 2–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.
 
@@ -303,6 +308,7 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 - Nút gọi `POST /api/v1/webhooks/mock` header `X-Mock-Signature` = HMAC-SHA256(body, `MOCK_WEBHOOK_SECRET`), body `{eventId, paymentId, status, amount}`.
 
 **VNPay sandbox** (API 2.1.0 — đối chiếu lại tài liệu VNPay khi code):
+- **Đã đăng ký sandbox (08/11/2026), key đã điền vào `.env` và đã kiểm tra**: URL ký đúng → trang chọn phương thức thanh toán; ký sai → `Error.html?code=70`; `CreateDate` sai giờ (UTC thay vì GMT+7) → `code=15`.
 - Đăng ký sandbox tại `https://sandbox.vnpayment.vn/devreg/` → nhận `vnp_TmnCode` + `vnp_HashSecret` qua email → điền `.env` (`VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`; `VNPAY_PAY_URL`, `VNPAY_API_URL`, `VNPAY_RETURN_URL` đã có).
 - Tạo URL thanh toán: tham số `vnp_*` sắp xếp theo tên, URL-encode, ký HMAC-SHA512 bằng HashSecret → `vnp_SecureHash`. `vnp_Amount` = số tiền × 100. `vnp_TxnRef` = mã payment (duy nhất). `vnp_CreateDate`/`vnp_ExpireDate` dạng `yyyyMMddHHmmss` **giờ GMT+7** (hệ thống lưu UTC → phải đổi). Đặt hết hạn = 15 phút cho khớp giữ kho.
 - **IPN** (nguồn sự thật): `GET /api/v1/webhooks/vnpay?vnp_...`. IPN URL **khai báo trong trang quản trị merchant sandbox**, không truyền theo request. Cần URL công khai → cloudflared/ngrok trỏ vào Gateway. Bỏ `vnp_SecureHash`/`vnp_SecureHashType` khỏi tham số trước khi ký lại để so sánh. Dedupe theo `vnp_TransactionNo`. `vnp_ResponseCode`/`vnp_TransactionStatus` = `00` → thành công, khác → thất bại.

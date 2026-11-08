@@ -35,7 +35,7 @@
 
     <modules>
         <module>common-lib</module>
-        <!-- Thêm sau: <module>services/gateway</module> -->
+        <module>services/gateway</module>
         <module>services/identity-service</module>
         <module>services/catalog-service</module>
         <module>services/order-inventory-service</module>
