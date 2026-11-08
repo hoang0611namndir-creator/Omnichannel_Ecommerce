@@ -1,0 +1,30 @@
+# ---------- Secret / môi trường (KHÔNG commit) ----------
+.env
+frontend/.env
+*.local
+
+# ---------- Maven / Java ----------
+target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+*.log
+
+# ---------- Node / Frontend ----------
+node_modules/
+frontend/dist/
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.iws
+*.ipr
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+
+# ---------- OS ----------
+.DS_Store
+Thumbs.db

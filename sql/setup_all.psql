@@ -1,0 +1,26 @@
+-- =====================================================================
+-- Chạy toàn bộ bằng psql (không cần Spring Boot/Flyway), từ thư mục sql/:
+--   psql -h localhost -U postgres -f setup_all.psql
+-- Dùng để thử nhanh schema. Khi dự án chạy thật, Flyway trong mỗi service
+-- sẽ tự chạy file V1__init.sql tương ứng -> chỉ cần 00_init_databases.sql.
+-- =====================================================================
+\set ON_ERROR_STOP on
+
+\i 00_init_databases.sql
+
+\connect identity_db identity_user
+\i identity-service/V1__init.sql
+
+\connect catalog_db catalog_user
+\i catalog-service/V1__init.sql
+
+\connect order_db order_user
+\i order-inventory-service/V1__init.sql
+
+\connect payment_db payment_user
+\i payment-service/V1__init.sql
+
+\connect notification_db notification_user
+\i notification-service/V1__init.sql
+
+\echo 'Done: 5 databases created.'

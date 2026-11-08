@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  =====================================================================
+  pom.xml (PARENT) - đặt ở thư mục gốc Omnichannel_Ecommerce/
+  Quản lý phiên bản Java, Spring Boot, Spring Cloud và danh sách module.
+  Build tất cả:        mvnw clean package
+  Build 1 service:     mvnw -pl services/payment-service -am package
+  Chạy 1 service:      mvnw -pl services/identity-service spring-boot:run
+  =====================================================================
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.2</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.omni</groupId>
+    <artifactId>omni-ecommerce</artifactId>
+    <version>0.1.0</version>
+    <packaging>pom</packaging>
+    <name>Omnichannel E-commerce</name>
+    <description>Hệ thống thương mại điện tử đa kênh - kiến trúc microservices</description>
+
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <spring-cloud.version>2024.0.0</spring-cloud.version>
+    </properties>
+
+    <modules>
+        <!-- Thêm sau:  <module>common-lib</module>  và  <module>services/gateway</module> -->
+        <module>services/identity-service</module>
+        <module>services/catalog-service</module>
+        <module>services/order-inventory-service</module>
+        <module>services/payment-service</module>
+        <module>services/notification-service</module>
+    </modules>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Phiên bản Spring Cloud (Gateway, Resilience4j...) -->
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- Thư viện chung của dự án (dùng khi đã tạo common-lib) -->
+            <dependency>
+                <groupId>com.omni</groupId>
+                <artifactId>common-lib</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <!-- Bật Lombok khi biên dịch -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <configuration>
+                        <annotationProcessorPaths>
+                            <path>
+                                <groupId>org.projectlombok</groupId>
+                                <artifactId>lombok</artifactId>
+                                <version>${lombok.version}</version>
+                            </path>
+                        </annotationProcessorPaths>
+                    </configuration>
+                </plugin>
+                <!-- Đóng gói JAR chạy được, bỏ Lombok khỏi JAR -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <configuration>
+                        <excludes>
+                            <exclude>
+                                <groupId>org.projectlombok</groupId>
+                                <artifactId>lombok</artifactId>
+                            </exclude>
+                        </excludes>
+                    </configuration>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+</project>

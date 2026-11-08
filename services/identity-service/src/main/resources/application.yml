@@ -1,0 +1,29 @@
+server:
+  port: ${IDENTITY_PORT:8081}
+
+spring:
+  application:
+    name: identity-service
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${IDENTITY_DB_NAME:identity_db}
+    username: ${IDENTITY_DB_USER:identity_user}
+    password: ${IDENTITY_DB_PASSWORD:identity_pw}
+  jpa:
+    hibernate:
+      ddl-auto: validate          # Flyway tạo bảng, Hibernate chỉ kiểm tra
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:omni}
+    password: ${RABBITMQ_PASSWORD:omni_pw}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

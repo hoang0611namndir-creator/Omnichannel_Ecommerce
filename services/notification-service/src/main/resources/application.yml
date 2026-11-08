@@ -1,0 +1,29 @@
+server:
+  port: ${NOTIFICATION_PORT:8085}
+
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${NOTIFICATION_DB_NAME:notification_db}
+    username: ${NOTIFICATION_DB_USER:notification_user}
+    password: ${NOTIFICATION_DB_PASSWORD:notification_pw}
+  jpa:
+    hibernate:
+      ddl-auto: validate          # Flyway tạo bảng, Hibernate chỉ kiểm tra
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:omni}
+    password: ${RABBITMQ_PASSWORD:omni_pw}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

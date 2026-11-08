@@ -1,0 +1,312 @@
+# CLAUDE.md — Omnichannel E-commerce (SRS-OMNI-ECOM-001)
+
+> File bàn giao để tiếp tục công việc trong Claude Code. Đặt ở thư mục gốc dự án
+> (`C:\Users\ADMIN\Desktop\Omnichannel_Ecommerce\CLAUDE.md`) để Claude Code tự đọc khi mở project.
+> Cập nhật lần cuối: 08/11/2026.
+
+---
+
+## 1. Tổng quan dự án
+
+- **Đề tài:** Hệ thống thương mại điện tử đa kênh (Web + Mobile qua một API Gateway) theo kiến trúc **microservices**. Đặc tả: SRS-OMNI-ECOM-001 v1.0, chuẩn IEEE 830.
+- **Bối cảnh:** đồ án nhóm sinh viên, **chỉ có 4 tuần** (bắt đầu khoảng 26/10/2026). Ngôn ngữ giao tiếp: tiếng Việt.
+- **Môi trường dev:** Windows, PowerShell, Docker Desktop (WSL2), IntelliJ IDEA.
+
+### Phần được chấm nặng nhất (ưu tiên tuyệt đối)
+1. **Chống oversell** khi tranh mua (UC-05: ≥100 request đồng thời mua SKU còn 1).
+2. **Saga + hành động bù** cho luồng Đặt hàng → Giữ kho → Thanh toán → Xác nhận/Hủy.
+3. **Transactional Outbox** + consumer **idempotent** (chịu at-least-once delivery).
+4. **Webhook thanh toán là nguồn sự thật** (kiểm chữ ký, chống replay/trùng, đối chiếu số tiền).
+5. **Notification chết không làm hỏng đặt hàng** (UC-07: tắt Notification → đặt hàng vẫn OK → bật lại gửi đúng 1 lần).
+6. **Load test 500 rps / 15 phút** (k6).
+
+### Ràng buộc bắt buộc của SRS
+- CON-01: ≥ 4 microservice build/chạy độc lập. CON-02: database per service, cấm truy vấn chéo DB.
+- CON-03: API công khai qua Gateway + HTTPS. CON-04: ≥ 1 luồng dùng message broker.
+- CON-05: Saga cho đặt hàng–tồn kho–thanh toán. CON-06: Outbox. CON-09: không hard-code secret.
+- Format lỗi thống nhất `{code, message, details?, correlationId}` (Phụ lục A/B), correlationId xuyên suốt, event envelope có `eventId, eventType, eventVersion, occurredAt, correlationId, producer, payload` (COM-07).
+- SRS **bắt buộc có frontend** (UI-01..08, UI-ADM-01..04). Postman/k6 là công cụ test bổ sung.
+
+---
+
+## 2. Quyết định đã chốt
+
+| Hạng mục | Quyết định |
+|---|---|
+| Backend | Java 21, **Spring Boot 4.1.2** (project tạo từ Initializr, starter kiểu Boot 4: `spring-boot-starter-webmvc`, `spring-boot-starter-flyway`...). Parent POM vẫn khai `spring-cloud.version=2024.0.0` (dòng cho Boot 3.4) → **phải đổi sang bản Spring Cloud tương thích Boot 4.1 trước khi làm Gateway** |
+| Build tool | **Maven** (monorepo multi-module, parent POM ở gốc) |
+| Frontend | React + Vite (web responsive, không làm mobile native); Ant Design cho admin |
+| Database | **PostgreSQL 16 cho tất cả** (1 container, 5 database riêng, 5 user riêng). Dùng **JSONB** thay MongoDB, **full-text search Postgres** thay Elasticsearch |
+| Broker | **RabbitMQ** (topic exchange `ecommerce.events`, DLX `ecommerce.dlx`) |
+| Cache/rate limit | Redis |
+| Lưu ảnh | **MinIO** (DB chỉ lưu metadata + `storage_key` + `url`). Image chính thức `minio/minio`, `minio/mc` đã bị gỡ khỏi Docker Hub/quay.io → dùng fork cộng đồng `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` (có sẵn `mc`, `minio-init` dùng lại image này) |
+| Email | MailHog (SMTP giả, chỉ email; bỏ SMS/push) |
+| Thanh toán | **Làm `MockPaymentProvider` trước** (webhook giả có ký HMAC), adapter thật (VNPay/Stripe) để sau nếu giảng viên yêu cầu. User **chưa muốn dùng Stripe**. |
+| Gateway | Spring Cloud Gateway |
+| Nghiệp vụ | 1 kho mặc định `MAIN`; giữ kho 15 phút; thuế + phí ship = 0; tiền VND lưu `BIGINT`; thời gian `TIMESTAMPTZ` UTC; khách được hủy khi PENDING/CONFIRMED |
+| Cắt bỏ (ngoài phạm vi demo) | SMS/push, job đối soát provider, hoàn tiền một phần, Elasticsearch, MongoDB, mobile native, mục tiêu 1.000 rps, WCAG, export |
+
+### Câu hỏi cần xác nhận với giảng viên (chưa hỏi)
+- Thay MongoDB/Elasticsearch bằng PostgreSQL JSONB + full-text có được không?
+- Web responsive thay mobile native có được không?
+- Trang admin bắt buộc UI hay dùng Swagger/Postman là đủ?
+- Cổng thanh toán Mock có được chấp nhận cho demo không (SRS A-04 nói dùng sandbox thật)?
+
+---
+
+## 3. Kiến trúc
+
+```
+React (5173) ──HTTPS──► API Gateway (8080: JWT, rate limit, routing, correlationId) ◄──► Redis
+                          │
+     ┌──────────────┬─────┴────────┬──────────────────┬─────────────────┐
+ Identity (8081) Catalog (8082) Order&Inventory (8083) Payment (8084) ◄── Webhook (Mock/VNPay)
+ identity_db     catalog_db     order_db               payment_db
+                 + MinIO        ▲ gRPC/REST → Catalog
+     └──────────────┴──────────────┴─────── RabbitMQ (ecommerce.events) ─┘
+                                                   │
+                                        Notification (8085) → MailHog
+                                        notification_db
+```
+
+- Order và Inventory **chung 1 service** → tạo đơn + giữ kho trong **cùng 1 transaction DB**. Saga chỉ cần cho đoạn liên quan Payment.
+- Đồng bộ: Frontend → Gateway → service; Order → Catalog (lấy giá/trạng thái SKU).
+- Bất đồng bộ (RabbitMQ):
+
+| Queue | Routing key | Consumer |
+|---|---|---|
+| `payment.order-events` | `order.created`, `order.cancelled` | Payment |
+| `order.payment-events` | `payment.succeeded`, `payment.failed`, `refund.completed` | Order |
+| `notification.all-events` | `#` | Notification |
+
+Mỗi queue có DLQ `<queue>.dlq` qua DLX. Chọn **một** cách khai báo topology: `definitions.json` hoặc `@Bean` trong `RabbitConfig` (chưa chốt — đề xuất `@Bean`).
+
+### Luồng event
+```
+Order:OrderCreated       → Payment (tạo payment intent), Notification
+Payment:PaymentSucceeded → Order (commit tồn, CONFIRMED), Notification
+Payment:PaymentFailed    → Order (release reservation, CANCELLED), Notification
+Order:OrderCancelled     → Payment (refund nếu đã trả), Notification
+Payment:RefundCompleted  → Order, Notification
+Identity:UserRegistered  → Notification (lưu customer_contacts + gửi email)
+```
+
+### 6 vai trò (RBAC)
+`CUSTOMER(1)`, `CATALOG_STAFF(2)`, `INVENTORY_STAFF(3)`, `ORDER_STAFF(4)`, `FINANCE_STAFF(5)`, `ADMIN(6)`. Khách vãng lai = request không có JWT. Đăng ký tự gán CUSTOMER; chỉ ADMIN gán vai trò nhân viên (có audit). Một user có thể nhiều vai trò.
+
+---
+
+## 4. Cấu trúc thư mục mục tiêu
+
+```
+Omnichannel_Ecommerce/
+├── CLAUDE.md
+├── pom.xml                       ← parent POM (ĐÃ CÓ file)
+├── .env / .env.example           ← backend (ĐÃ CÓ file)
+├── .gitignore                    ← CHƯA tạo (.env, frontend/.env, target/, node_modules/, .idea/)
+├── docker-compose.infra.yml      ← hạ tầng (ĐÃ CÓ file)
+├── docker-compose.yml            ← hạ tầng + 6 service (CHƯA làm, dùng khi demo)
+├── sql/                          ← script SQL thử nghiệm (ĐÃ CÓ)
+│   ├── 00_init_databases.sql
+│   ├── setup_all.psql
+│   └── <service>/V1__init.sql    (5 thư mục)
+├── common-lib/                   ← CHƯA tạo
+├── services/
+│   ├── gateway/                  ← CHƯA tạo
+│   ├── identity-service/         ← có pom.xml, chưa có code
+│   ├── catalog-service/
+│   ├── order-inventory-service/
+│   ├── payment-service/
+│   └── notification-service/
+├── frontend/                     ← CHƯA tạo (sẽ có .env + .env.example riêng)
+├── proto/catalog.proto           ← nếu dùng gRPC Order↔Catalog
+├── tests/k6/  tests/postman/
+├── docs/ (erd, sequence-saga, events.md, adr/)
+└── .github/workflows/ci.yml
+```
+
+### Cấu trúc trong mỗi service (chia theo chức năng, không theo tầng)
+```
+services/order-inventory-service/src/main/java/com/omni/order/
+├── OrderApplication.java
+├── config/      (SecurityConfig, RabbitQueueConfig, ...)
+├── cart/  inventory/  order/  saga/
+├── messaging/   (listeners)
+└── client/      (CatalogClient)
+src/main/resources/application.yml
+src/main/resources/db/migration/V1__init.sql
+```
+Package gốc: `com.omni.identity`, `com.omni.catalog`, `com.omni.order`, `com.omni.payment`, `com.omni.notification`.
+
+### `common-lib` (chỉ hạ tầng kỹ thuật + hợp đồng event, KHÔNG chứa entity nghiệp vụ)
+`api/` (ApiResponse, ErrorResponse, ErrorCode, BusinessException, GlobalExceptionHandler, PageResponse) ·
+`web/` (CorrelationIdFilter, RestClientConfig) · `security/` (JwtAuthFilter, AuthUser, Roles) ·
+`event/` (EventEnvelope, EventTypes, payload/*) · `outbox/` (OutboxEvent, OutboxService, OutboxPublisher @Scheduled) ·
+`inbox/` (ProcessedEvent, IdempotentConsumer) · `idempotency/` (IdempotencyKeyFilter) · `audit/` · `messaging/RabbitConfig`.
+
+---
+
+## 5. Database (ĐÃ thiết kế + viết SQL + test trên PostgreSQL 16)
+
+5 database, mỗi DB có user riêng (`REVOKE CONNECT ... FROM PUBLIC`):
+
+| DB | User / mật khẩu dev | Bảng |
+|---|---|---|
+| identity_db | identity_user / identity_pw | users, roles, user_roles, refresh_tokens, one_time_tokens, addresses, audit_logs, outbox_events (8) |
+| catalog_db | catalog_user / catalog_pw | categories, brands, products, skus, product_images, audit_logs, outbox_events (7) |
+| order_db | order_user / order_pw | carts, cart_items, warehouses, stocks, orders, order_items, order_status_history, reservations, stock_movements, saga_instances, audit_logs, outbox_events, processed_events (13) |
+| payment_db | payment_user / payment_pw | payments, payment_status_history, webhook_events, refunds, audit_logs, outbox_events, processed_events (7) |
+| notification_db | notification_user / notification_pw | customer_contacts, notification_templates, notification_logs (3) |
+
+Điểm quan trọng trong schema (đã test chạy đúng):
+- `stocks`: `CHECK (reserved <= on_hand)`, cột `available` GENERATED. Giữ kho bằng `UPDATE stocks SET reserved = reserved + :q WHERE sku_id=? AND on_hand - reserved >= :q` (0 dòng → hết hàng).
+- `reservations`: `UNIQUE(order_id, sku_id)`. `stock_movements`: unique `(type, reference_id)` cho RESERVE/RELEASE/COMMIT/RETURN → mỗi reservation chỉ commit/release 1 lần (BR-005).
+- `orders`: `UNIQUE(customer_id, idempotency_key)` + `request_hash`; `CHECK grand_total = subtotal - discount + tax + ship`. `order_items`: snapshot, `CHECK line_total = unit_price*quantity`.
+- `payments`: partial unique 1 PENDING + 1 đã thu / đơn; `refunded_amount <= amount`. `webhook_events`: `UNIQUE(provider, provider_event_id)`.
+- `notification_logs`: `UNIQUE(event_id, channel)` chống gửi trùng.
+- Trigger `forbid_modification()` chặn UPDATE/DELETE trên audit_logs, stock_movements, order_status_history, payment_status_history.
+- Trigger chống chu trình cây danh mục. `products.search_vector` tsvector ('simple') + GIN.
+- Trạng thái lưu `VARCHAR + CHECK` → JPA dùng `@Enumerated(EnumType.STRING)`. Cột GENERATED → `insertable=false, updatable=false`. `ddl-auto=validate`.
+- Seed: 6 roles, admin `admin@omni.local` / `Admin@123` (BCrypt `$2b$10$...`), kho `MAIN`, 7 email templates.
+- Không có FK xuyên service (customer_id, sku_id chỉ là UUID).
+
+---
+
+## 6. File đã tạo (đã gửi cho user)
+
+| File | Trạng thái |
+|---|---|
+| `sql/00_init_databases.sql` | Xong, đã test. Mount vào `docker-entrypoint-initdb.d` trong compose |
+| `sql/<service>/V1__init.sql` (5 file) | Xong, đã test. **Cần copy vào `services/<service>/src/main/resources/db/migration/`** |
+| `sql/setup_all.psql` | Xong. Chỉ dùng để thử schema bằng psql, không dùng khi có Flyway |
+| `.env`, `.env.example` (gốc) | Xong. JWT_SECRET đã sinh ngẫu nhiên; STRIPE_* đang là giá trị giả. **Cần thêm** `PAYMENT_PROVIDER=MOCK`, `MOCK_WEBHOOK_SECRET=...` |
+| `frontend/.env`, `frontend/.env.example` | Xong (`VITE_API_BASE_URL=http://localhost:8080/api/v1`). Chờ tạo thư mục frontend |
+| `docker-compose.infra.yml` | Xong, `docker compose config` hợp lệ. postgres, rabbitmq (3.13-management), redis, minio + minio-init (tạo bucket `product-images` public), mailhog. Project name `omni` |
+| `pom.xml` (parent) + 5 `services/*/pom.xml` | Xong, XML hợp lệ, **chưa build thử được** (sandbox bị chặn Maven Central). Mỗi service: web, jpa, validation, actuator, amqp, postgresql, flyway-core + flyway-database-postgresql, springdoc 2.7.0, lombok, test. Security + oauth2-resource-server cho identity/catalog/order/payment; MinIO 8.5.14 cho catalog; mail cho notification. Dependency `common-lib` đã comment sẵn |
+
+File cũ user có (`docker-compose.yml` dùng Zookeeper/Kafka của dự án pharmacy) → **không dùng**.
+
+---
+
+## 7. Trạng thái môi trường trên máy user (cập nhật 08/11/2026)
+
+- Hạ tầng chạy bằng `docker-compose.infra.yml` (đã xóa container `docker run` cũ): 6 container OK, minio-init exited(0), bucket `product-images` đọc public.
+- **Máy có PostgreSQL 18 cài trên Windows** (service `postgresql-x64-18`) chiếm cổng 5432 → Postgres của Docker map ra **host 5433** (`POSTGRES_HOST_PORT`). `application.yml` mặc định `POSTGRES_PORT:5433`; trong mạng Docker vẫn là `postgres:5432` (`.env` giữ `POSTGRES_PORT=5432`).
+- 5 service build + chạy được, `/actuator/health` = UP, Flyway V1 tạo đủ bảng (8/7/13/7/3), seed admin có.
+- Đã `git init`, **chưa commit**.
+
+### Việc đầu tiên khi tiếp tục
+```powershell
+cd "C:\Users\ADMIN\Desktop\Omnichannel_Ecommerce"     # BẮT BUỘC: lệnh compose phải chạy trong thư mục dự án
+docker compose -f docker-compose.infra.yml up -d
+docker compose -f docker-compose.infra.yml ps  # tất cả healthy, minio-init exited(0)
+```
+**Quan trọng:** khi đã dùng Flyway thì KHÔNG chạy tay các file V1__init.sql nữa (Flyway sẽ lỗi "non-empty schema"). Compose chỉ chạy `00_init_databases.sql` để tạo DB rỗng.
+
+---
+
+## 8. Cấu hình `application.yml` (mẫu — mỗi service đổi 3 chỗ)
+
+```yaml
+server:
+  port: ${ORDER_PORT:8083}
+spring:
+  application:
+    name: order-inventory-service
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${ORDER_DB_NAME:order_db}
+    username: ${ORDER_DB_USER:order_user}
+    password: ${ORDER_DB_PASSWORD:order_pw}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:omni}
+    password: ${RABBITMQ_PASSWORD:omni_pw}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+```
+
+| Service | name | port | Biến DB | Mặc định |
+|---|---|---|---|---|
+| identity | identity-service | IDENTITY_PORT:8081 | IDENTITY_DB_* | identity_db / identity_user / identity_pw |
+| catalog | catalog-service | CATALOG_PORT:8082 | CATALOG_DB_* | catalog_db / catalog_user / catalog_pw |
+| order-inventory | order-inventory-service | ORDER_PORT:8083 | ORDER_DB_* | order_db / order_user / order_pw |
+| payment | payment-service | PAYMENT_PORT:8084 | PAYMENT_DB_* | payment_db / payment_user / payment_pw |
+| notification | notification-service | NOTIFICATION_PORT:8085 | NOTIFICATION_DB_* | notification_db / notification_user / notification_pw |
+
+Notification thêm `spring.mail.host: ${MAIL_HOST:localhost}`, `port: ${MAIL_PORT:1025}`.
+
+Lưu ý: chạy từ IntelliJ **không nạp `.env`** (trong `.env` `POSTGRES_HOST=postgres` là tên trong Docker) → dùng mặc định `localhost`. Secret thật (Stripe…) dùng plugin EnvFile hoặc biến trong Run Configuration.
+
+Tạm thời mỗi service có Security cần `SecurityConfig` permit `/actuator/health`, stateless, CSRF off; JWT bổ sung sau.
+
+---
+
+## 9. Bảng cổng
+
+| Thành phần | Cổng |
+|---|---|
+| Frontend | 5173 |
+| Gateway | 8080 |
+| Identity / Catalog / Order / Payment / Notification | 8081 / 8082 / 8083 / 8084 / 8085 |
+| PostgreSQL | **5433** trên host (5432 bị Postgres Windows chiếm), 5432 trong Docker (postgres / admin) |
+| RabbitMQ | 5672, UI 15672 (omni / omni_pw) |
+| Redis | 6379 |
+| MinIO | 9000, console 9001 (minio / minio123) |
+| MailHog | SMTP 1025, UI 8025 |
+
+---
+
+## 10. Kế hoạch & tiến độ
+
+Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo lịch đã hết tuần 2 nhưng chưa có code service.
+
+| Tuần | Mục tiêu | Trạng thái |
+|---|---|---|
+| 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + **khung 5 service chạy được: xong**. common-lib, Gateway: **chưa** |
+| 2 | Identity (JWT, refresh xoay vòng, RBAC, địa chỉ), Catalog (CRUD, ảnh MinIO, tìm kiếm), giỏ hàng, giữ kho, FE cơ bản | Chưa |
+| 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | Chưa |
+| 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
+
+### Việc tiếp theo (theo thứ tự)
+1. ~~Bật hạ tầng bằng compose~~ — xong.
+2. ~~Tạo 5 project, mvnw ở gốc, đổi package `com.omni.<x>` + class `<X>Application`~~ — xong.
+3. ~~`V1__init.sql`, `application.yml`, `SecurityConfig` tạm (identity/catalog/order/payment)~~ — xong.
+4. ~~Chạy 5 service, health UP, Flyway OK~~ — xong. Build: `.\mvnw.cmd clean package -DskipTests`.
+5. ~~`.gitignore`, `git init`~~ — xong. **Còn: commit `v0.1`.**
+6. Đổi `spring-cloud.version` cho hợp Boot 4.1, rồi tạo `common-lib` (api/, web/, event/, outbox/, inbox/ trước), bật module trong parent POM.
+7. Tạo `services/gateway` (Spring Cloud Gateway, routes `/api/v1/auth|users → 8081`, `/catalog → 8082`, `/cart|orders|inventory → 8083`, `/payments|webhooks → 8084`, CORS allowlist, rate limit Redis).
+8. Identity: đăng ký, đăng nhập JWT, refresh token xoay vòng, RBAC, địa chỉ, phát `user.registered`.
+9. Tiếp theo theo kế hoạch tuần 2–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.
+
+### Payment Mock (thiết kế đã thống nhất)
+- Interface `PaymentProviderAdapter { createCheckout, verifyWebhookSignature, refund }`; chọn bằng `PAYMENT_PROVIDER`.
+- `checkoutUrl` → trang FE `/mock-pay?paymentId=...` có nút Thành công / Thất bại / Bỏ qua.
+- Nút gọi `POST /api/v1/webhooks/mock` header `X-Mock-Signature` = HMAC-SHA256(body, `MOCK_WEBHOOK_SECRET`), body `{eventId, paymentId, status, amount}`.
+- Xử lý như webhook thật: kiểm chữ ký → dedupe `webhook_events` → đối chiếu số tiền → cập nhật payment → Outbox `payment.succeeded/failed`.
+
+---
+
+## 11. Lưu ý / bẫy đã gặp
+
+- Tải nhiều file cùng tên (`V1__init.sql`) bị trình duyệt đổi thành `_1, _2...` → dòng 2 của mỗi file SQL ghi tên service để nhận diện.
+- File `.env` tải về có thể bị đổi tên thành `env`/`.env.txt` → bật "File name extensions" và đổi lại.
+- Đường dẫn dự án không dấu cách, không tiếng Việt có dấu, tránh OneDrive.
+- 6 service Spring Boot + hạ tầng cần ~16 GB RAM; máy yếu đặt `-Xmx256m`.
+- `frontend/.env` chỉ chứa biến công khai (`VITE_`), không đặt secret.
+- `sql/00_init_databases.sql` hard-code mật khẩu dev (chấp nhận cho đồ án; nếu cần chuẩn CON-09 hơn thì đổi thành script shell đọc env).
+- Không tạo container bằng `docker run` nữa, chỉ dùng compose (tránh trùng tên/cổng).
+- Chạy `docker compose -f docker-compose.infra.yml ...` ở `C:\Users\ADMIN` sẽ lỗi "cannot find the file" → phải `cd` vào thư mục dự án.
+- Lỗi `password authentication failed for user "xxx_user"` = đang nối nhầm vào Postgres Windows ở 5432 → kiểm tra cổng 5433.
+- Initializr sinh POM có `flyway-database-postgresql` bị trùng (đã xóa) và `application.yml` có thể dính ký tự TAB (YAML cấm TAB).

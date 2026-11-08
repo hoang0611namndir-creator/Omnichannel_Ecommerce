@@ -1,0 +1,29 @@
+server:
+  port: ${PAYMENT_PORT:8084}
+
+spring:
+  application:
+    name: payment-service
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5433}/${PAYMENT_DB_NAME:payment_db}
+    username: ${PAYMENT_DB_USER:payment_user}
+    password: ${PAYMENT_DB_PASSWORD:payment_pw}
+  jpa:
+    hibernate:
+      ddl-auto: validate          # Flyway tạo bảng, Hibernate chỉ kiểm tra
+    open-in-view: false
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:omni}
+    password: ${RABBITMQ_PASSWORD:omni_pw}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
