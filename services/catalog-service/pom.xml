@@ -34,6 +34,12 @@
 			<groupId>com.omni</groupId>
 			<artifactId>common-lib</artifactId>
 		</dependency>
+		<!-- Lưu ảnh sản phẩm (S3-compatible) -->
+		<dependency>
+			<groupId>io.minio</groupId>
+			<artifactId>minio</artifactId>
+			<version>8.5.17</version>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-actuator</artifactId>

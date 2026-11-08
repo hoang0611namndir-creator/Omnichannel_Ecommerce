@@ -3,7 +3,13 @@ package com.omni.common.api;
 import com.omni.common.web.CorrelationId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -47,6 +53,26 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, MissingRequestHeaderException.class})
     public ResponseEntity<ErrorResponse> handleMalformed(Exception ex) {
         return build(CommonErrorCode.MALFORMED_REQUEST, null, null);
+    }
+
+    /** Tham số sai kiểu, vd. /products/abc khi cần UUID, ?sort=XYZ không thuộc enum. */
+    @ExceptionHandler({MethodArgumentTypeMismatchException.class, MissingServletRequestParameterException.class,
+            MissingServletRequestPartException.class, MultipartException.class})
+    public ResponseEntity<ErrorResponse> handleBadParameter(Exception ex) {
+        if (ex instanceof MaxUploadSizeExceededException) {
+            return build(CommonErrorCode.PAYLOAD_TOO_LARGE, null, null);
+        }
+        String name = ex instanceof MethodArgumentTypeMismatchException m ? m.getName()
+                : ex instanceof MissingServletRequestParameterException m ? m.getParameterName()
+                : ex instanceof MissingServletRequestPartException m ? m.getRequestPartName() : null;
+        return build(CommonErrorCode.VALIDATION_ERROR, null,
+                name == null ? null : List.of(Map.of("field", name, "message", "thiếu hoặc sai định dạng")));
+    }
+
+    /** Hai người cùng sửa một bản ghi (@Version) → người sau nhận 409. */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleOptimisticLock(OptimisticLockingFailureException ex) {
+        return build(CommonErrorCode.CONFLICT, "Dữ liệu đã bị thay đổi bởi thao tác khác, vui lòng tải lại", null);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)

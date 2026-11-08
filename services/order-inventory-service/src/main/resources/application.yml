@@ -35,6 +35,8 @@ logging:
 
 # common-lib
 omni:
+  audit:
+    enabled: true
   outbox:
     enabled: true
   inbox:

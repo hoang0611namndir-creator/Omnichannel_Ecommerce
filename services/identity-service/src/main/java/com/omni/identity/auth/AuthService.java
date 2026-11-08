@@ -5,7 +5,7 @@ import com.omni.common.event.EventTypes;
 import com.omni.common.outbox.OutboxService;
 import com.omni.common.security.Roles;
 import com.omni.identity.IdentityErrorCode;
-import com.omni.identity.audit.AuditLogger;
+import com.omni.common.audit.AuditLogger;
 import com.omni.identity.auth.AuthDtos.LoginRequest;
 import com.omni.identity.auth.AuthDtos.RegisterRequest;
 import com.omni.identity.auth.AuthDtos.TokenResponse;

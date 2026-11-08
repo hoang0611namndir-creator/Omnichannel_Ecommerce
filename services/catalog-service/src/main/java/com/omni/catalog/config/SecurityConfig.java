@@ -1,6 +1,7 @@
 package com.omni.catalog.config;
 
 import com.omni.common.security.OmniSecurity;
+import com.omni.common.security.Roles;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -15,7 +16,9 @@ public class SecurityConfig {
         omni.applyDefaults(http);
         http.authorizeHttpRequests(auth -> auth
                 .requestMatchers(OmniSecurity.PUBLIC_ACTUATOR).permitAll()
-                // Khách vãng lai được xem sản phẩm
+                // Quản trị — đặt TRƯỚC quy tắc GET công khai để GET /admin/** không bị lộ
+                .requestMatchers("/api/v1/catalog/admin/**").hasAnyRole(Roles.CATALOG_STAFF, Roles.ADMIN)
+                // Khách vãng lai được xem danh mục, thương hiệu, sản phẩm
                 .requestMatchers(HttpMethod.GET, "/api/v1/catalog/**").permitAll()
                 .anyRequest().authenticated());
         return http.build();

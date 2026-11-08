@@ -2,6 +2,10 @@ server:
   port: ${CATALOG_PORT:8082}
 
 spring:
+  servlet:
+    multipart:
+      max-file-size: 5MB      # khớp CHECK size_bytes <= 5 MB
+      max-request-size: 6MB
   application:
     name: catalog-service
   datasource:
@@ -35,6 +39,8 @@ logging:
 
 # common-lib
 omni:
+  audit:
+    enabled: true
   outbox:
     enabled: true
   inbox:
@@ -45,3 +51,10 @@ omni:
     issuer: ${JWT_ISSUER:omni-identity}
     access-ttl: ${JWT_ACCESS_TTL:15m}
     refresh-ttl: ${JWT_REFRESH_TTL:7d}
+  # MinIO: lưu file ảnh; DB chỉ lưu storage_key + url. Thông tin đăng nhập lấy từ env (CON-09)
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    public-url: ${MINIO_PUBLIC_URL:http://localhost:9000}
+    access-key: ${MINIO_ROOT_USER}
+    secret-key: ${MINIO_ROOT_PASSWORD}
+    bucket: ${MINIO_BUCKET:product-images}

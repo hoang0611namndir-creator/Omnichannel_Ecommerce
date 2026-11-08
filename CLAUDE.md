@@ -149,7 +149,8 @@ Nạp vào service bằng **auto-configuration** (`META-INF/spring/...AutoConfig
 - `security/` (auto-config khi service có `spring-boot-starter-security-oauth2-resource-server`): `JwtProperties` (`omni.jwt.*`, secret bắt buộc ≥32 byte), `JwtDecoder` HS256 + kiểm issuer, claim `roles` → `ROLE_*`, `OmniSecurity.applyDefaults(http)` (stateless, CSRF off, Bearer JWT, 401/403 JSON), `AuthUser.current()` (id/email/roles từ JWT), `Roles`, `SecurityExceptionAdvice`. `SecurityConfig` mỗi service chỉ còn khai báo quy tắc phân quyền.
 - `ValidationMessages.properties`: thông báo validation tiếng Việt.
 - **Jackson 3**: field `boolean` nguyên thủy trong request record mà client không gửi → 400 → dùng `Boolean`.
-- **Chưa có:** `idempotency/` (Idempotency-Key — làm cùng tạo đơn), `audit/`, set correlationId vào MDC khi nhận message ở listener. Notification không có bảng outbox/processed_events → dùng `notification_logs UNIQUE(event_id, channel)`.
+- `audit/AuditLogger` (JDBC, bật bằng `omni.audit.enabled=true` — identity/catalog/order/payment). `GlobalExceptionHandler` xử lý thêm: tham số sai kiểu/thiếu → 400 `VALIDATION_ERROR`, file quá lớn → 413 `PAYLOAD_TOO_LARGE`, `OptimisticLockingFailureException` → 409 `CONFLICT`.
+- **Chưa có:** `idempotency/` (Idempotency-Key — làm cùng tạo đơn), set correlationId vào MDC khi nhận message ở listener. Notification không có bảng outbox/processed_events → dùng `notification_logs UNIQUE(event_id, channel)`.
 
 ---
 
@@ -282,7 +283,7 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 | Tuần | Mục tiêu | Trạng thái |
 |---|---|---|
 | 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + common-lib + Gateway tối thiểu: xong |
-| 2 | (như trên) | **Identity: xong** (08/11). Catalog, giỏ hàng, giữ kho, FE: **chưa** |
+| 2 | (như trên) | **Identity: xong** (08/11), **Catalog: xong** (09/11). Giỏ hàng, giữ kho, FE: **chưa** |
 | 2 | Identity (JWT, refresh xoay vòng, RBAC, địa chỉ), Catalog (CRUD, ảnh MinIO, tìm kiếm), giỏ hàng, giữ kho, FE cơ bản | Chưa |
 | 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | Chưa |
 | 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
@@ -307,7 +308,15 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
    - Sai mật khẩu 5 lần → khóa 15 phút (423 `ACCOUNT_LOCKED`). Email không tồn tại vẫn chạy BCrypt giả (chống dò email). Đổi mật khẩu → thu hồi mọi refresh token.
    - Đăng ký: email chuẩn hóa chữ thường, tự gán CUSTOMER, ghi outbox `user.registered` {userId, email, fullName, phone} + audit. Gán vai trò: ADMIN, audit trước/sau, không tự gỡ ADMIN của mình; vai trò mới có hiệu lực sau khi access token hết hạn/refresh.
    - **Chưa làm (cố ý):** xác minh email + quên mật khẩu (bảng `one_time_tokens` đã có) → đăng ký đặt luôn `ACTIVE`; admin khóa/mở tài khoản; Swagger.
-9. Tiếp theo theo kế hoạch tuần 2–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.
+9. ~~Catalog~~ — xong, đã chạy thử 29 kịch bản qua Gateway. Package: `category/`, `brand/`, `product/` (Product, Sku, ProductAdminService, ProductReader, ProductSearchRepository JDBC, SkuAttributes), `image/` (ImageService, StorageService MinIO), `web/` (CatalogPublicController, CatalogAdminController), `support/` (BaseEntity, Slugs, ActiveStatus), `CatalogErrorCode`.
+   - Công khai (GET, không cần token): `/api/v1/catalog/categories` (cây ACTIVE), `/brands`, `/products?q&categoryId&brandId&minPrice&maxPrice&sort=RELEVANCE|NEWEST|PRICE_ASC|PRICE_DESC|NAME&page&size` (chỉ PUBLISHED có SKU ACTIVE; lọc danh mục gồm cả con), `/products/{id hoặc slug}`, **`/skus?ids=a,b` cho Order service** (giá, tên, thuộc tính, `sellable` = SKU ACTIVE + sản phẩm PUBLISHED, `maxOrderQty`, ảnh).
+   - Quản trị `/api/v1/catalog/admin/**` (CATALOG_STAFF, ADMIN): danh mục/thương hiệu (tạo, sửa), sản phẩm (tạo DRAFT, sửa, `publish` — cần ≥1 SKU ACTIVE, `unpublish`, `archive`), `POST /products/{id}/skus`, `PATCH /skus/{id}` (đổi giá ghi audit `PRICE_CHANGED`), ảnh (`POST /products/{id}/images` multipart `file`, `/images/{id}/primary`, `DELETE /images/{id}`).
+   - Tìm kiếm: `search_vector @@ plainto_tsquery('simple', q)` HOẶC `name ILIKE %q%` (bắt từ gõ dở). Chưa bỏ dấu tiếng Việt (gõ "ao" không ra "Áo") — có thể thêm extension `unaccent` sau.
+   - Slug tự sinh từ tên tiếng Việt (`Đồ Gỗ` → `do-go`, trùng thì `-2`). Mã SKU tự viết hoa. `skus.attributes` JSONB map bằng `String` + `@ColumnTransformer(write="?::jsonb")` (tránh phụ thuộc bộ chuyển JSON của Hibernate).
+   - Ảnh: kiểm magic bytes (JPEG/PNG/WebP, ≤5 MB), key do server sinh `products/{productId}/{uuid}.{ext}`; DB rollback → xóa file vừa upload; xóa ảnh → xóa file sau commit. URL công khai `MINIO_PUBLIC_URL/bucket/key`. Cần env `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`.
+   - **`V2__seed_demo_data.sql`**: 6 danh mục, 2 thương hiệu, 5 sản phẩm PUBLISHED, 9 SKU với **UUID cố định** `d0000000-0000-0000-0000-0000000000xx`; SKU `d0000000-0000-0000-0000-000000000101` (`WATCH-FLASH-SALE`) dùng cho UC-05 → seed tồn kho trong order_db phải dùng đúng các UUID này.
+   - **Bẫy khi test bằng curl trên Windows:** body có chữ tiếng Việt truyền qua `-d '...'` bị hỏng mã hóa → 400 `MALFORMED_REQUEST`; ghi body ra file UTF-8 rồi `--data-binary @file` (Postman không bị).
+10. Tiếp theo: **Order & Inventory** (giỏ hàng, giữ kho chống oversell, tạo đơn + Idempotency-Key + Outbox). Sau đó theo kế hoạch tuần 3–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.
 
 ### Payment (thiết kế đã thống nhất)
 - Interface `PaymentProviderAdapter { createCheckout, verifyWebhookSignature, queryStatus, refund }`; chọn bằng `PAYMENT_PROVIDER=MOCK|VNPAY`.

@@ -4,7 +4,7 @@ import com.omni.common.api.BusinessException;
 import com.omni.common.api.PageResponse;
 import com.omni.common.security.Roles;
 import com.omni.identity.IdentityErrorCode;
-import com.omni.identity.audit.AuditLogger;
+import com.omni.common.audit.AuditLogger;
 import com.omni.identity.auth.RefreshToken;
 import com.omni.identity.auth.RefreshTokenRepository;
 import com.omni.identity.user.UserDtos.ChangePasswordRequest;

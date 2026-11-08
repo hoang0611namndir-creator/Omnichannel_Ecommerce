@@ -54,6 +54,17 @@ public class OutboxAutoConfiguration {
     }
 
     @Configuration(proxyBeanMethods = false)
+    @ConditionalOnProperty(prefix = "omni.audit", name = "enabled", havingValue = "true")
+    static class AuditConfig {
+
+        @Bean
+        public com.omni.common.audit.AuditLogger auditLogger(NamedParameterJdbcTemplate jdbc,
+                                                             ObjectMapper objectMapper) {
+            return new com.omni.common.audit.AuditLogger(jdbc, objectMapper);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(prefix = "omni.inbox", name = "enabled", havingValue = "true")
     static class InboxConfig {
 

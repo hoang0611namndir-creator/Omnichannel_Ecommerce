@@ -1,15 +1,15 @@
-package com.omni.identity.audit;
+package com.omni.common.audit;
 
 import com.omni.common.web.CorrelationId;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.stereotype.Component;
+
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.UUID;
 
-/** Ghi audit_logs (bảng chỉ-thêm, trigger chặn UPDATE/DELETE) — FR-ADM-002. */
-@Component
+/** Ghi audit_logs (bảng chỉ-thêm, trigger chặn UPDATE/DELETE) — FR-ADM-002. Bật bằng omni.audit.enabled=true. */
+
 public class AuditLogger {
 
     private final NamedParameterJdbcTemplate jdbc;
