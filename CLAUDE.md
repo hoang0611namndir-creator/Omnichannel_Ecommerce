@@ -41,7 +41,7 @@
 | Cache/rate limit | Redis |
 | Lưu ảnh | **MinIO** (DB chỉ lưu metadata + `storage_key` + `url`). Image chính thức `minio/minio`, `minio/mc` đã bị gỡ khỏi Docker Hub/quay.io → dùng fork cộng đồng `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` (có sẵn `mc`, `minio-init` dùng lại image này) |
 | Email | MailHog (SMTP giả, chỉ email; bỏ SMS/push) |
-| Thanh toán | **Làm `MockPaymentProvider` trước** (webhook giả có ký HMAC), adapter thật (VNPay/Stripe) để sau nếu giảng viên yêu cầu. User **chưa muốn dùng Stripe**. |
+| Thanh toán | **Cổng thật đã chọn: VNPay sandbox** (chốt 08/11/2026; đã loại Stripe, đã cân nhắc ZaloPay). Làm `MockPaymentProvider` trước để code Saga, sau đó thêm `VnPayAdapter`; chọn bằng `PAYMENT_PROVIDER=MOCK|VNPAY`. Chi tiết ở mục 10 "Payment" |
 | Gateway | Spring Cloud Gateway |
 | Nghiệp vụ | 1 kho mặc định `MAIN`; giữ kho 15 phút; thuế + phí ship = 0; tiền VND lưu `BIGINT`; thời gian `TIMESTAMPTZ` UTC; khách được hủy khi PENDING/CONFIRMED |
 | Cắt bỏ (ngoài phạm vi demo) | SMS/push, job đối soát provider, hoàn tiền một phần, Elasticsearch, MongoDB, mobile native, mục tiêu 1.000 rps, WCAG, export |
@@ -50,7 +50,7 @@
 - Thay MongoDB/Elasticsearch bằng PostgreSQL JSONB + full-text có được không?
 - Web responsive thay mobile native có được không?
 - Trang admin bắt buộc UI hay dùng Swagger/Postman là đủ?
-- Cổng thanh toán Mock có được chấp nhận cho demo không (SRS A-04 nói dùng sandbox thật)?
+- Demo bằng cổng Mock có được không, hay bắt buộc VNPay sandbox (SRS A-04 nói dùng sandbox thật)? → quyết định có phải làm `VnPayAdapter` trước demo không.
 
 ---
 
@@ -251,7 +251,7 @@ management:
 
 Notification thêm `spring.mail.host: ${MAIL_HOST:localhost}`, `port: ${MAIL_PORT:1025}`.
 
-Lưu ý: chạy từ IntelliJ **không nạp `.env`** (trong `.env` `POSTGRES_HOST=postgres` là tên trong Docker) → dùng mặc định `localhost`. Secret thật (Stripe…) dùng plugin EnvFile hoặc biến trong Run Configuration.
+Lưu ý: chạy từ IntelliJ **không nạp `.env`** (trong `.env` `POSTGRES_HOST=postgres` là tên trong Docker) → dùng mặc định `localhost`. Secret thật (VNPay…) dùng plugin EnvFile hoặc biến trong Run Configuration.
 
 Tạm thời mỗi service có Security cần `SecurityConfig` permit `/actuator/health`, stateless, CSRF off; JWT bổ sung sau.
 
@@ -294,11 +294,22 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 8. Identity: đăng ký, đăng nhập JWT, refresh token xoay vòng, RBAC, địa chỉ, phát `user.registered`.
 9. Tiếp theo theo kế hoạch tuần 2–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.
 
-### Payment Mock (thiết kế đã thống nhất)
-- Interface `PaymentProviderAdapter { createCheckout, verifyWebhookSignature, refund }`; chọn bằng `PAYMENT_PROVIDER`.
+### Payment (thiết kế đã thống nhất)
+- Interface `PaymentProviderAdapter { createCheckout, verifyWebhookSignature, queryStatus, refund }`; chọn bằng `PAYMENT_PROVIDER=MOCK|VNPAY`.
+- Mọi webhook xử lý giống nhau: kiểm chữ ký → dedupe `webhook_events` → đối chiếu số tiền → cập nhật payment → Outbox `payment.succeeded/failed`. Trang return URL chỉ để hiển thị, **không** đổi trạng thái.
+
+**Mock** (làm trước):
 - `checkoutUrl` → trang FE `/mock-pay?paymentId=...` có nút Thành công / Thất bại / Bỏ qua.
 - Nút gọi `POST /api/v1/webhooks/mock` header `X-Mock-Signature` = HMAC-SHA256(body, `MOCK_WEBHOOK_SECRET`), body `{eventId, paymentId, status, amount}`.
-- Xử lý như webhook thật: kiểm chữ ký → dedupe `webhook_events` → đối chiếu số tiền → cập nhật payment → Outbox `payment.succeeded/failed`.
+
+**VNPay sandbox** (API 2.1.0 — đối chiếu lại tài liệu VNPay khi code):
+- Đăng ký sandbox tại `https://sandbox.vnpayment.vn/devreg/` → nhận `vnp_TmnCode` + `vnp_HashSecret` qua email → điền `.env` (`VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`; `VNPAY_PAY_URL`, `VNPAY_API_URL`, `VNPAY_RETURN_URL` đã có).
+- Tạo URL thanh toán: tham số `vnp_*` sắp xếp theo tên, URL-encode, ký HMAC-SHA512 bằng HashSecret → `vnp_SecureHash`. `vnp_Amount` = số tiền × 100. `vnp_TxnRef` = mã payment (duy nhất). `vnp_CreateDate`/`vnp_ExpireDate` dạng `yyyyMMddHHmmss` **giờ GMT+7** (hệ thống lưu UTC → phải đổi). Đặt hết hạn = 15 phút cho khớp giữ kho.
+- **IPN** (nguồn sự thật): `GET /api/v1/webhooks/vnpay?vnp_...`. IPN URL **khai báo trong trang quản trị merchant sandbox**, không truyền theo request. Cần URL công khai → cloudflared/ngrok trỏ vào Gateway. Bỏ `vnp_SecureHash`/`vnp_SecureHashType` khỏi tham số trước khi ký lại để so sánh. Dedupe theo `vnp_TransactionNo`. `vnp_ResponseCode`/`vnp_TransactionStatus` = `00` → thành công, khác → thất bại.
+- Phản hồi IPN dạng `{"RspCode":"00","Message":"Confirm Success"}`; các mã lỗi thường dùng: `01` không thấy đơn, `02` đơn đã xác nhận (trùng), `04` sai số tiền, `97` sai chữ ký, `99` lỗi khác.
+- Khách đóng trang/không thanh toán thì có thể không có IPN → job hết hạn reservation gọi `queryStatus` (API `querydr`) trước khi hủy đơn.
+- Hoàn tiền: API `refund` (cùng `VNPAY_API_URL`) — **chưa chắc sandbox hỗ trợ đầy đủ**, thử sớm; không được thì hoàn tiền giữ ở Mock.
+- Thẻ test: dùng thẻ ngân hàng NCB test do VNPay công bố trong email/tài liệu sandbox.
 
 ---
 
