@@ -2,7 +2,7 @@
 
 > File bàn giao để tiếp tục công việc trong Claude Code. Đặt ở thư mục gốc dự án
 > (`C:\Users\ADMIN\Desktop\Omnichannel_Ecommerce\CLAUDE.md`) để Claude Code tự đọc khi mở project.
-> Cập nhật lần cuối: 08/11/2026.
+> Cập nhật lần cuối: 09/11/2026.
 
 ---
 
@@ -103,21 +103,21 @@ Omnichannel_Ecommerce/
 ├── CLAUDE.md
 ├── pom.xml                       ← parent POM (ĐÃ CÓ file)
 ├── .env / .env.example           ← backend (ĐÃ CÓ file)
-├── .gitignore                    ← CHƯA tạo (.env, frontend/.env, target/, node_modules/, .idea/)
+├── .gitignore                    ← ĐÃ CÓ
 ├── docker-compose.infra.yml      ← hạ tầng (ĐÃ CÓ file)
 ├── docker-compose.yml            ← hạ tầng + 6 service (CHƯA làm, dùng khi demo)
 ├── sql/                          ← script SQL thử nghiệm (ĐÃ CÓ)
 │   ├── 00_init_databases.sql
 │   ├── setup_all.psql
 │   └── <service>/V1__init.sql    (5 thư mục)
-├── common-lib/                   ← CHƯA tạo
+├── common-lib/                   ← ĐÃ CÓ
 ├── services/
 │   ├── gateway/                  ← ĐÃ CÓ (bản tối thiểu, xem mục 10 bước 7)
-│   ├── identity-service/         ← có pom.xml, chưa có code
-│   ├── catalog-service/
-│   ├── order-inventory-service/
-│   ├── payment-service/
-│   └── notification-service/
+│   ├── identity-service/         ← XONG
+│   ├── catalog-service/          ← XONG
+│   ├── order-inventory-service/  ← XONG (chờ Payment để chạy Saga thật)
+│   ├── payment-service/          ← chỉ có khung
+│   └── notification-service/     ← chỉ có khung
 ├── frontend/                     ← CHƯA tạo (sẽ có .env + .env.example riêng)
 ├── proto/catalog.proto           ← nếu dùng gRPC Order↔Catalog
 ├── tests/k6/  tests/postman/
@@ -200,8 +200,9 @@ File cũ user có (`docker-compose.yml` dùng Zookeeper/Kafka của dự án pha
 
 - Hạ tầng chạy bằng `docker-compose.infra.yml` (đã xóa container `docker run` cũ): 6 container OK, minio-init exited(0), bucket `product-images` đọc public.
 - **Máy có PostgreSQL 18 cài trên Windows** (service `postgresql-x64-18`) chiếm cổng 5432 → Postgres của Docker map ra **host 5433** (`POSTGRES_HOST_PORT`). `application.yml` mặc định `POSTGRES_PORT:5433`; trong mạng Docker vẫn là `postgres:5432` (`.env` giữ `POSTGRES_PORT=5432`).
-- 5 service build + chạy được, `/actuator/health` = UP, Flyway V1 tạo đủ bảng (8/7/13/7/3), seed admin có.
-- Đã `git init`, **chưa commit**.
+- 5 service build + chạy được, `/actuator/health` = UP, Flyway tạo đủ bảng (8/7/13/7/3), seed admin có.
+- Git: đã commit theo từng phần (v0.1, common-lib, gateway, identity, catalog, ...). Repo chỉ ở máy, chưa có remote.
+- Chạy service bằng jar cần env: `JWT_SECRET` (gateway, identity, catalog, order, payment), `MINIO_ROOT_USER` + `MINIO_ROOT_PASSWORD` (catalog). Lấy từ `.env`.
 
 ### Việc đầu tiên khi tiếp tục
 ```powershell
@@ -283,9 +284,8 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 | Tuần | Mục tiêu | Trạng thái |
 |---|---|---|
 | 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + common-lib + Gateway tối thiểu: xong |
-| 2 | (như trên) | **Identity: xong** (08/11), **Catalog: xong** (09/11). Giỏ hàng, giữ kho, FE: **chưa** |
-| 2 | Identity (JWT, refresh xoay vòng, RBAC, địa chỉ), Catalog (CRUD, ảnh MinIO, tìm kiếm), giỏ hàng, giữ kho, FE cơ bản | Chưa |
-| 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | Chưa |
+| 2 | Identity, Catalog, giỏ hàng, giữ kho, FE cơ bản | **Identity** (08/11), **Catalog** (09/11), **giỏ hàng + giữ kho: xong**. FE: **chưa** |
+| 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | **Tạo đơn + Saga phía Order + job hết hạn: xong** (09/11, UC-05 đạt). Payment, Notification, FE: **chưa** |
 | 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
 
 ### Việc tiếp theo (theo thứ tự)
@@ -316,7 +316,19 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
    - Ảnh: kiểm magic bytes (JPEG/PNG/WebP, ≤5 MB), key do server sinh `products/{productId}/{uuid}.{ext}`; DB rollback → xóa file vừa upload; xóa ảnh → xóa file sau commit. URL công khai `MINIO_PUBLIC_URL/bucket/key`. Cần env `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`.
    - **`V2__seed_demo_data.sql`**: 6 danh mục, 2 thương hiệu, 5 sản phẩm PUBLISHED, 9 SKU với **UUID cố định** `d0000000-0000-0000-0000-0000000000xx`; SKU `d0000000-0000-0000-0000-000000000101` (`WATCH-FLASH-SALE`) dùng cho UC-05 → seed tồn kho trong order_db phải dùng đúng các UUID này.
    - **Bẫy khi test bằng curl trên Windows:** body có chữ tiếng Việt truyền qua `-d '...'` bị hỏng mã hóa → 400 `MALFORMED_REQUEST`; ghi body ra file UTF-8 rồi `--data-binary @file` (Postman không bị).
-10. Tiếp theo: **Order & Inventory** (giỏ hàng, giữ kho chống oversell, tạo đơn + Idempotency-Key + Outbox). Sau đó theo kế hoạch tuần 3–4. Nếu cuối tuần 3 chưa xong tạo đơn + giữ kho → cắt admin và hoàn tiền.
+10. ~~Order & Inventory~~ — xong (09/11), chạy thử 30 kịch bản + UC-05 qua Gateway. Package: `inventory/` (StockRepository JDBC, ReservationRepository, InventoryService, InventoryController), `cart/` (CartRepository JDBC upsert, CartService, CartController), `client/CatalogClient` (RestClient, timeout 2s/3s, truyền correlationId), `order/` (Order, OrderItem, OrderCreator, PlaceOrderService, OrderLifecycleService, OrderQueryService, OrderEvents, ReservationExpiryJob, OrderController), `saga/SagaRepository`, `messaging/PaymentEventsListener`, `config/RabbitQueueConfig`, `OrderErrorCode`.
+   - **Chống oversell:** giữ kho = 1 câu `UPDATE stocks SET reserved = reserved + q WHERE ... AND on_hand - reserved >= q RETURNING ...`; 0 dòng → `OUT_OF_STOCK` → rollback cả đơn. Khóa dòng theo thứ tự `sku_id` (tránh deadlock). **UC-05 đã đạt:** 100 tài khoản bắn đồng thời mua `WATCH-FLASH-SALE` (còn 1) → 1 × 201, 99 × 409 `OUT_OF_STOCK`, ~1,4 s; DB: on_hand 1, reserved 1, 1 reservation, 1 movement RESERVE. Script: `uc05.mjs` (nên chuyển vào `tests/` khi làm k6).
+   - **Tạo đơn** (`POST /api/v1/orders`, header `Idempotency-Key` bắt buộc): gọi Catalog `/skus` NGOÀI transaction → 1 transaction: order + order_items snapshot (giá, tên, thuộc tính, ảnh) + giữ kho + `order_status_history` + `saga_instances` (STARTED/AWAITING_PAYMENT) + outbox `order.created` + xóa các dòng đó khỏi giỏ. Body: `items` (null = đặt cả giỏ; có = mua ngay), `shippingAddress` (FE lấy từ sổ địa chỉ Identity, Order lưu snapshot), `note`. Email liên hệ lấy từ JWT. Tổng tiền tính ở server; giảm giá/thuế/ship = 0. Mã đơn `ORD-yyyyMMdd-XXXXXX` (ngày giờ VN).
+   - **Idempotency:** `request_hash` = SHA-256 nội dung đã chuẩn hóa. Cùng key + cùng nội dung → 200 + header `Idempotent-Replayed: true`, trả đơn cũ, không giữ kho lần 2; khác nội dung → 409 `IDEMPOTENCY_KEY_REUSED` (đã đổi mã này sang 409 trong common-lib). 5 request song song cùng key → đúng 1 đơn (unique `(customer_id, idempotency_key)` + đọc lại).
+   - **Vòng đời** (`OrderLifecycleService`, mọi hàm khóa dòng đơn `FOR UPDATE`): khách hủy PENDING → nhả kho, saga COMPENSATED; khách hủy CONFIRMED → trả hàng về kho (RETURN), `paymentStatus=REFUND_PENDING`, `order.cancelled{refundRequired:true}`; SHIPPING/COMPLETED không hủy được. Nhân viên: `POST /orders/{id}/ship` (CONFIRMED→SHIPPING), `/complete` (SHIPPING→COMPLETED), `GET /orders/manage?status`.
+   - **Job hết hạn** (`ReservationExpiryJob`, mặc định quét 30 s, `RESERVATION_TTL` mặc định 15m): đơn PENDING quá hạn → reservation EXPIRED, nhả kho, CANCELLED, `paymentStatus=EXPIRED`, outbox `order.cancelled`. `lockExpired` dùng SKIP LOCKED.
+   - **Saga phía Order** — queue `order.payment-events` (+ DLQ), retry 3 lần rồi vào DLQ, idempotent qua `processed_events`: `payment.succeeded` → commit kho (on_hand & reserved cùng giảm), CONFIRMED, outbox `order.confirmed`, saga COMPLETED (số tiền lệch → saga `MANUAL_INTERVENTION`, không xác nhận); `payment.failed` → nhả kho, CANCELLED, saga COMPENSATED; tiền về khi đơn đã hủy → `order.cancelled{refundRequired:true}`; `refund.completed` → `paymentStatus=REFUNDED`. Đã thử bằng cách publish event giả qua RabbitMQ Management API, gửi trùng eventId → chỉ xử lý 1 lần.
+   - **Hợp đồng event** (Payment phải theo): nhận `payment.succeeded {orderId, paymentId, amount}`, `payment.failed {orderId, paymentId, reason}`, `refund.completed {orderId, refundId, amount}`. Phát `order.created {orderId, orderCode, customerId, contactEmail, amount, currency, expiresAt, items[]}`, `order.confirmed {...}`, `order.cancelled {..., reason, refundRequired}`.
+   - Giỏ hàng (`/api/v1/cart`, đăng nhập): `GET`, `PUT /items {skuId, quantity}` (đặt số lượng tuyệt đối, kiểm `sellable` + `maxOrderQty`), `DELETE /items/{skuId}`, `DELETE`. Không lưu giá — mỗi lần xem lấy giá + tồn mới, kèm `warning` từng dòng và `checkoutReady`. Tối đa 50 dòng.
+   - Kho: `GET /api/v1/inventory/availability?skuIds=` công khai (chỉ trả `available`); INVENTORY_STAFF/ADMIN: `GET /inventory/stocks`, `POST /stocks/{skuId}/import {quantity, reason}`, `POST /stocks/{skuId}/adjust` (không cho on_hand < reserved), có ledger + audit.
+   - `V2__seed_demo_stock.sql`: tồn kho MAIN cho 9 SKU seed (flash sale = 1, B2 = 1000 cho load test) + movement IMPORT.
+   - **Chưa làm:** gọi Payment `queryStatus` trước khi hủy đơn hết hạn (để khi có VNPay); trả `Retry-After`/hàng đợi khi Catalog chết (hiện trả 503).
+11. Tiếp theo: **Payment** (Mock provider + webhook ký HMAC + outbox `payment.*` + nghe `order.created`/`order.cancelled` để tạo payment intent / hủy / hoàn tiền) → chạy Saga đầu-cuối. Sau đó Notification, FE, k6. Nếu cuối tuần 3 chưa xong → cắt admin và hoàn tiền.
 
 ### Payment (thiết kế đã thống nhất)
 - Interface `PaymentProviderAdapter { createCheckout, verifyWebhookSignature, queryStatus, refund }`; chọn bằng `PAYMENT_PROVIDER=MOCK|VNPAY`.

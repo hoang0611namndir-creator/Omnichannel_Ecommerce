@@ -22,6 +22,15 @@ spring:
     username: ${RABBITMQ_USER:omni}
     password: ${RABBITMQ_PASSWORD:omni_pw}
     publisher-confirm-type: correlated   # Outbox chỉ đánh dấu PUBLISHED khi broker xác nhận
+    listener:
+      simple:
+        # Lỗi xử lý: thử lại 3 lần rồi reject → message sang DLQ (không requeue vô hạn)
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
 
 management:
   endpoints:
@@ -47,3 +56,8 @@ omni:
     issuer: ${JWT_ISSUER:omni-identity}
     access-ttl: ${JWT_ACCESS_TTL:15m}
     refresh-ttl: ${JWT_REFRESH_TTL:7d}
+  # Order & Inventory
+  order:
+    catalog-url: ${CATALOG_URL:http://localhost:8082}
+    reservation-ttl: ${RESERVATION_TTL:15m}
+    expiry-scan-interval-ms: ${RESERVATION_SCAN_MS:30000}
