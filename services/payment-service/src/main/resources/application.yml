@@ -22,6 +22,15 @@ spring:
     username: ${RABBITMQ_USER:omni}
     password: ${RABBITMQ_PASSWORD:omni_pw}
     publisher-confirm-type: correlated   # Outbox chỉ đánh dấu PUBLISHED khi broker xác nhận
+    listener:
+      simple:
+        # Lỗi xử lý: thử lại 3 lần rồi reject → message sang DLQ (không requeue vô hạn)
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
 
 management:
   endpoints:
@@ -47,3 +56,12 @@ omni:
     issuer: ${JWT_ISSUER:omni-identity}
     access-ttl: ${JWT_ACCESS_TTL:15m}
     refresh-ttl: ${JWT_REFRESH_TTL:7d}
+  # Payment
+  payment:
+    provider: ${PAYMENT_PROVIDER:MOCK}
+    ttl: ${RESERVATION_TTL:15m}           # khớp thời gian giữ kho bên Order
+    mock:
+      webhook-secret: ${MOCK_WEBHOOK_SECRET}   # BẮT BUỘC, không có mặc định (CON-09)
+      checkout-url: ${MOCK_CHECKOUT_URL:http://localhost:5173/mock-pay}
+      webhook-url: ${MOCK_WEBHOOK_URL:http://localhost:8084/api/v1/webhooks/mock}
+      max-skew: 5m                       # webhook cũ hơn 5 phút bị từ chối (chống replay)

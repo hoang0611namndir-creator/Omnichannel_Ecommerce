@@ -115,11 +115,12 @@ Omnichannel_Ecommerce/
 │   ├── gateway/                  ← ĐÃ CÓ (bản tối thiểu, xem mục 10 bước 7)
 │   ├── identity-service/         ← XONG
 │   ├── catalog-service/          ← XONG
-│   ├── order-inventory-service/  ← XONG (chờ Payment để chạy Saga thật)
-│   ├── payment-service/          ← chỉ có khung
+│   ├── order-inventory-service/  ← XONG
+│   ├── payment-service/          ← XONG (Mock provider; VNPay chưa làm)
 │   └── notification-service/     ← chỉ có khung
 ├── frontend/                     ← CHƯA tạo (sẽ có .env + .env.example riêng)
 ├── proto/catalog.proto           ← nếu dùng gRPC Order↔Catalog
+├── tests/e2e/                    ← ĐÃ CÓ: test_order.mjs, test_saga.mjs, uc05.mjs (xem README trong đó)
 ├── tests/k6/  tests/postman/
 ├── docs/ (erd, sequence-saga, events.md, adr/)
 └── .github/workflows/ci.yml
@@ -285,7 +286,7 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 |---|---|---|
 | 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + common-lib + Gateway tối thiểu: xong |
 | 2 | Identity, Catalog, giỏ hàng, giữ kho, FE cơ bản | **Identity** (08/11), **Catalog** (09/11), **giỏ hàng + giữ kho: xong**. FE: **chưa** |
-| 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | **Tạo đơn + Saga phía Order + job hết hạn: xong** (09/11, UC-05 đạt). Payment, Notification, FE: **chưa** |
+| 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | **Tạo đơn, Saga đầu-cuối Order↔Payment, job hết hạn, Payment Mock + webhook, hoàn tiền: xong** (09/11). Notification, FE: **chưa** |
 | 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
 
 ### Việc tiếp theo (theo thứ tự)
@@ -327,16 +328,25 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
    - Giỏ hàng (`/api/v1/cart`, đăng nhập): `GET`, `PUT /items {skuId, quantity}` (đặt số lượng tuyệt đối, kiểm `sellable` + `maxOrderQty`), `DELETE /items/{skuId}`, `DELETE`. Không lưu giá — mỗi lần xem lấy giá + tồn mới, kèm `warning` từng dòng và `checkoutReady`. Tối đa 50 dòng.
    - Kho: `GET /api/v1/inventory/availability?skuIds=` công khai (chỉ trả `available`); INVENTORY_STAFF/ADMIN: `GET /inventory/stocks`, `POST /stocks/{skuId}/import {quantity, reason}`, `POST /stocks/{skuId}/adjust` (không cho on_hand < reserved), có ledger + audit.
    - `V2__seed_demo_stock.sql`: tồn kho MAIN cho 9 SKU seed (flash sale = 1, B2 = 1000 cho load test) + movement IMPORT.
+   - Job hết hạn đã kiểm chứng (09/11): 5 đơn tự hủy 4–5 s sau hạn, reservation EXPIRED, kho trả về, saga COMPENSATED/RESERVATION_EXPIRED.
    - **Chưa làm:** gọi Payment `queryStatus` trước khi hủy đơn hết hạn (để khi có VNPay); trả `Retry-After`/hàng đợi khi Catalog chết (hiện trả 503).
-11. Tiếp theo: **Payment** (Mock provider + webhook ký HMAC + outbox `payment.*` + nghe `order.created`/`order.cancelled` để tạo payment intent / hủy / hoàn tiền) → chạy Saga đầu-cuối. Sau đó Notification, FE, k6. Nếu cuối tuần 3 chưa xong → cắt admin và hoàn tiền.
+11. ~~Payment (Mock)~~ — xong (09/11), Saga đầu-cuối 25/25 kịch bản (`tests/e2e/test_saga.mjs`), DLQ rỗng. Package: `payment/` (Payment, PaymentStatus, PaymentRepository, PaymentService, PaymentEvents, PaymentJournal JDBC, PaymentController), `refund/` (Refund, RefundRepository), `provider/` (PaymentProviderAdapter, MockPaymentProvider, MockGatewaySimulator, HmacSigner), `webhook/` (MockWebhookController, WebhookProcessor, WebhookEventRepository JDBC), `messaging/OrderEventsListener`, `config/` (SecurityConfig, RabbitQueueConfig), `PaymentErrorCode`. `V2__payment_customer_id.sql` thêm cột `payments.customer_id`.
+   - **Luồng:** `order.created` (queue `payment.order-events` + DLQ, idempotent) → giao dịch PENDING (amount lấy từ event, không từ client) + `checkoutUrl` = `MOCK_CHECKOUT_URL?paymentId=...` (mặc định `http://localhost:5173/mock-pay`). Webhook SUCCEEDED → SUCCEEDED + outbox `payment.succeeded`; FAILED → FAILED + `payment.failed`. `order.cancelled{refundRequired:false}` → PENDING thành EXPIRED; `{refundRequired:true}` → hoàn tiền toàn bộ (refund `idempotency_key = "order-cancelled:" + eventId`, không hoàn 2 lần) → REFUNDED + `refund.completed`.
+   - **Webhook** `POST /api/v1/webhooks/mock` (công khai, qua Gateway): (1) chữ ký `X-Mock-Signature` = HMAC-SHA256(body thô, `MOCK_WEBHOOK_SECRET`), so thời gian hằng số → sai 401; (2) `timestamp` (epoch giây, trong phần được ký) lệch > 5 phút → 400 `WEBHOOK_EXPIRED` (chống replay); (3) `webhook_events` UNIQUE(provider, eventId) → trùng trả 200 `DUPLICATE`; (4) số tiền ≠ giao dịch → 400 `AMOUNT_MISMATCH`, lưu webhook FAILED, không đổi trạng thái. Body `{eventId, paymentId, status: SUCCEEDED|FAILED, amount, timestamp, reason?}`. Ghi webhook + cập nhật payment + outbox trong 1 transaction.
+   - **Webhook là nguồn sự thật:** SUCCEEDED đến khi giao dịch đã EXPIRED/FAILED (khách trả tiền sau khi đơn hủy) vẫn ghi nhận → Order thấy đơn đã hủy → `order.cancelled{refundRequired}` → Payment tự hoàn tiền. Đã test.
+   - **Đổi so với thiết kế cũ:** FE KHÔNG giữ `MOCK_WEBHOOK_SECRET`. Trang `/mock-pay` gọi `POST /api/v1/payments/{id}/mock/success|fail` (chủ giao dịch, chỉ khi PENDING, chỉ khi `PAYMENT_PROVIDER=MOCK`) → `MockGatewaySimulator` tự ký rồi gọi HTTP vào webhook (`MOCK_WEBHOOK_URL`, mặc định `http://localhost:8084/api/v1/webhooks/mock`) sau ~1 s — đi đúng đường webhook thật.
+   - API: `GET /api/v1/payments/orders/{orderId}` (giao dịch mới nhất của đơn; tạo bất đồng bộ nên ngay sau đặt hàng có thể 404 vài trăm ms → FE thử lại), `GET /payments/{id}` (kèm lịch sử trạng thái), `GET /payments?status` (FINANCE_STAFF/ADMIN). Khách chỉ xem giao dịch của mình (404 nếu không phải).
+   - Cần env: `JWT_SECRET`, `MOCK_WEBHOOK_SECRET` (≥16 ký tự, không có mặc định). `omni.payment.ttl` dùng chung `RESERVATION_TTL`.
+   - **Chưa làm:** `VnPayAdapter` + IPN `GET /api/v1/webhooks/vnpay` (thiết kế ở mục "Payment" bên dưới), `queryStatus`, hoàn tiền một phần / hoàn tiền tay cho FINANCE_STAFF, retry hoàn tiền khi provider lỗi (hiện để REFUND_PENDING + log).
+12. Tiếp theo: **Notification** (nghe `#` trên `notification.all-events`, gửi email qua MailHog, chống gửi trùng bằng `notification_logs UNIQUE(event_id, channel)`, UC-07) → **Frontend** → k6 500 rps. Nếu cuối tuần 3 chưa xong → cắt admin.
 
 ### Payment (thiết kế đã thống nhất)
 - Interface `PaymentProviderAdapter { createCheckout, verifyWebhookSignature, queryStatus, refund }`; chọn bằng `PAYMENT_PROVIDER=MOCK|VNPAY`.
 - Mọi webhook xử lý giống nhau: kiểm chữ ký → dedupe `webhook_events` → đối chiếu số tiền → cập nhật payment → Outbox `payment.succeeded/failed`. Trang return URL chỉ để hiển thị, **không** đổi trạng thái.
 
-**Mock** (làm trước):
+**Mock** (ĐÃ LÀM — xem mục 10 bước 11):
 - `checkoutUrl` → trang FE `/mock-pay?paymentId=...` có nút Thành công / Thất bại / Bỏ qua.
-- Nút gọi `POST /api/v1/webhooks/mock` header `X-Mock-Signature` = HMAC-SHA256(body, `MOCK_WEBHOOK_SECRET`), body `{eventId, paymentId, status, amount}`.
+- Nút gọi `POST /api/v1/payments/{id}/mock/success|fail` → server tự ký và gửi webhook `POST /api/v1/webhooks/mock` (header `X-Mock-Signature` = HMAC-SHA256(body, `MOCK_WEBHOOK_SECRET`), body `{eventId, paymentId, status, amount, timestamp}`). Secret không xuống FE.
 
 **VNPay sandbox** (API 2.1.0 — đối chiếu lại tài liệu VNPay khi code):
 - **Đã đăng ký sandbox (08/11/2026), key đã điền vào `.env` và đã kiểm tra**: URL ký đúng → trang chọn phương thức thanh toán; ký sai → `Error.html?code=70`; `CreateDate` sai giờ (UTC thay vì GMT+7) → `code=15`.
