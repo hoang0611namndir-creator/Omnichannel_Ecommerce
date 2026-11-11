@@ -28,3 +28,6 @@ frontend/dist/
 # ---------- OS ----------
 .DS_Store
 Thumbs.db
+
+# Log khi chạy service bằng scripts/start-services.ps1
+logs/

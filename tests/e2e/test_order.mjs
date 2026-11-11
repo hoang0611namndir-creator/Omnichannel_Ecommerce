@@ -73,7 +73,7 @@ r = await api('PUT', '/cart/items', { token: A, body: { skuId: SKU.B2, quantity:
 check('Thêm tai nghe x1, giỏ có giá live từ Catalog', r.status === 200 && r.body.subtotal === 2 * 199000 + 890000,
   `subtotal=${r.body.subtotal}, checkoutReady=${r.body.checkoutReady}`);
 r = await api('PUT', '/cart/items', { token: A, body: { skuId: SKU.B2, quantity: 6 } });
-check('Vượt giới hạn mỗi đơn (B2 tối đa 5) → 400', r.status === 400, r.body.code);
+check('Vượt giới hạn mỗi đơn (B2 tối đa 5) → 422 QUANTITY_EXCEEDS_LIMIT', r.status === 422 && r.body.code === 'QUANTITY_EXCEEDS_LIMIT', r.body.code);
 r = await api('GET', '/cart');
 check('Xem giỏ không đăng nhập → 401', r.status === 401);
 
@@ -113,9 +113,10 @@ check('Khách hủy đơn PENDING → CANCELLED', r.status === 200 && r.body.sta
   r.body.history?.map((h) => `${h.fromStatus}->${h.toStatus}`).join(' '));
 check('… nhả kho: áo khả dụng tăng lại 2', (await avail(SKU.AO_M)) === aoBefore - 1);
 r = await api('POST', `/orders/${o1.id}/cancel`, { token: A, body: {} });
-check('Hủy lần 2 → 409', r.status === 409, r.body.code);
+check('Hủy lần 2 → 200, idempotent (FR-ORD-020)', r.status === 200 && r.body.status === 'CANCELLED', r.body.code);
+check('… không nhả kho lần 2', (await avail(SKU.AO_M)) === aoBefore - 1);
 r = await api('POST', '/orders', { token: A, body: { items: [{ skuId: SKU.X1, quantity: 3 }], shippingAddress: ADDRESS }, headers: { 'Idempotency-Key': randomUUID() } });
-check('Mua quá giới hạn mỗi đơn (X1 tối đa 2) → 400', r.status === 400, r.body.code);
+check('Mua quá giới hạn mỗi đơn (X1 tối đa 2) → 422', r.status === 422, r.body.code);
 
 console.log('== Saga: kết quả thanh toán qua RabbitMQ');
 const b2Before = await avail(SKU.B2);

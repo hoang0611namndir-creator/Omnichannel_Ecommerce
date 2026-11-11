@@ -21,6 +21,23 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USER:omni}
     password: ${RABBITMQ_PASSWORD:omni_pw}
+    listener:
+      simple:
+        # Lỗi xử lý: thử lại 3 lần rồi reject → message sang DLQ (không requeue vô hạn)
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
+  # MailHog (SMTP giả) — xem mail tại http://localhost:8025
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    properties:
+      mail.smtp.connectiontimeout: 3000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
 
 management:
   endpoints:
@@ -38,3 +55,7 @@ omni:
     enabled: false
   inbox:
     enabled: false
+  notification:
+    from: ${MAIL_FROM:no-reply@omni.local}
+    retry-interval-ms: ${NOTIFICATION_RETRY_MS:15000}
+    max-attempts: 5

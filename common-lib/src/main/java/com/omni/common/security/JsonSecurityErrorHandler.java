@@ -28,13 +28,13 @@ public class JsonSecurityErrorHandler implements AuthenticationEntryPoint, Acces
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response,
                          AuthenticationException authException) throws IOException {
-        write(response, CommonErrorCode.UNAUTHORIZED);
+        write(response, CommonErrorCode.AUTHENTICATION_REQUIRED);
     }
 
     @Override
     public void handle(HttpServletRequest request, HttpServletResponse response,
                        AccessDeniedException accessDeniedException) throws IOException {
-        write(response, CommonErrorCode.FORBIDDEN);
+        write(response, CommonErrorCode.ACCESS_DENIED);
     }
 
     private void write(HttpServletResponse response, ErrorCode code) throws IOException {

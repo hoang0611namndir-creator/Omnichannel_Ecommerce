@@ -19,7 +19,8 @@ public class SecurityConfig {
                 // Khách vãng lai xem được còn hàng hay không
                 .requestMatchers(HttpMethod.GET, "/api/v1/inventory/availability").permitAll()
                 .requestMatchers("/api/v1/inventory/**").hasAnyRole(Roles.INVENTORY_STAFF, Roles.ADMIN)
-                .requestMatchers("/api/v1/orders/manage", "/api/v1/orders/*/ship", "/api/v1/orders/*/complete")
+                .requestMatchers("/api/v1/orders/manage", "/api/v1/orders/*/ship", "/api/v1/orders/*/complete",
+                        "/api/v1/orders/ops/**")
                 .hasAnyRole(Roles.ORDER_STAFF, Roles.ADMIN)
                 // Giỏ hàng, đặt/xem/hủy đơn: mọi người dùng đã đăng nhập
                 .anyRequest().authenticated());

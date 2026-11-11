@@ -26,6 +26,15 @@ spring:
     username: ${RABBITMQ_USER:omni}
     password: ${RABBITMQ_PASSWORD:omni_pw}
     publisher-confirm-type: correlated   # Outbox chỉ đánh dấu PUBLISHED khi broker xác nhận
+    listener:
+      simple:
+        # Lỗi xử lý: thử lại 3 lần rồi reject → message sang DLQ (không requeue vô hạn)
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
 
 management:
   endpoints:

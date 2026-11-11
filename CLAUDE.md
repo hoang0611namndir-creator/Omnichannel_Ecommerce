@@ -2,7 +2,7 @@
 
 > File bàn giao để tiếp tục công việc trong Claude Code. Đặt ở thư mục gốc dự án
 > (`C:\Users\ADMIN\Desktop\Omnichannel_Ecommerce\CLAUDE.md`) để Claude Code tự đọc khi mở project.
-> Cập nhật lần cuối: 09/11/2026.
+> Cập nhật lần cuối: 11/11/2026.
 
 ---
 
@@ -44,7 +44,7 @@
 | Thanh toán | **Cổng thật đã chọn: VNPay sandbox** (chốt 08/11/2026; đã loại Stripe, đã cân nhắc ZaloPay). Làm `MockPaymentProvider` trước để code Saga, sau đó thêm `VnPayAdapter`; chọn bằng `PAYMENT_PROVIDER=MOCK|VNPAY`. Chi tiết ở mục 10 "Payment" |
 | Gateway | Spring Cloud Gateway |
 | Nghiệp vụ | 1 kho mặc định `MAIN`; giữ kho 15 phút; thuế + phí ship = 0; tiền VND lưu `BIGINT`; thời gian `TIMESTAMPTZ` UTC; khách được hủy khi PENDING/CONFIRMED |
-| Cắt bỏ (ngoài phạm vi demo) | SMS/push, job đối soát provider, hoàn tiền một phần, Elasticsearch, MongoDB, mobile native, mục tiêu 1.000 rps, WCAG, export |
+| Cắt bỏ (ngoài phạm vi demo) | SMS/push, job đối soát provider, Elasticsearch, MongoDB, mobile native, mục tiêu 1.000 rps, WCAG, export |
 
 ### Câu hỏi cần xác nhận với giảng viên (chưa hỏi)
 - Thay MongoDB/Elasticsearch bằng PostgreSQL JSONB + full-text có được không?
@@ -117,26 +117,36 @@ Omnichannel_Ecommerce/
 │   ├── catalog-service/          ← XONG
 │   ├── order-inventory-service/  ← XONG
 │   ├── payment-service/          ← XONG (Mock provider; VNPay chưa làm)
-│   └── notification-service/     ← chỉ có khung
+│   └── notification-service/     ← XONG (email qua MailHog, UC-07 đạt)
 ├── frontend/                     ← CHƯA tạo (sẽ có .env + .env.example riêng)
 ├── proto/catalog.proto           ← nếu dùng gRPC Order↔Catalog
-├── tests/e2e/                    ← ĐÃ CÓ: test_order.mjs, test_saga.mjs, uc05.mjs (xem README trong đó)
+├── tests/e2e/                    ← ĐÃ CÓ: test_order.mjs, test_saga.mjs, test_group_a.mjs, uc05.mjs, uc07.mjs (xem README trong đó)
 ├── tests/k6/  tests/postman/
 ├── docs/ (erd, sequence-saga, events.md, adr/)
 └── .github/workflows/ci.yml
 ```
 
-### Cấu trúc trong mỗi service (chia theo chức năng, không theo tầng)
+### Cấu trúc trong mỗi service — CHIA THEO TẦNG (đổi ngày 10/11/2026 theo yêu cầu, trước đó chia theo chức năng)
 ```
 services/order-inventory-service/src/main/java/com/omni/order/
 ├── OrderApplication.java
-├── config/      (SecurityConfig, RabbitQueueConfig, ...)
-├── cart/  inventory/  order/  saga/
-├── messaging/   (listeners)
-└── client/      (CatalogClient)
+├── controller/  (*Controller — REST API)
+├── service/     (nghiệp vụ: *Service, OrderCreator, OrderEvents, ProductReader, WebhookProcessor, EmailSender...)
+├── repository/  (*Repository JPA + JDBC, PaymentJournal)
+├── entity/      (entity JPA + enum trạng thái, BaseEntity)
+├── dto/         (*Dtos — record request/response; một số record nhỏ vẫn lồng trong service/controller)
+├── exception/   (*ErrorCode)
+├── scheduler/   (job @Scheduled: ReservationExpiryJob, RetryJob)
+├── util/        (Slugs, ClientInfo, Templates, HmacSigner)
+├── config/      (SecurityConfig, RabbitQueueConfig)
+├── messaging/   (@RabbitListener)
+├── client/      (CatalogClient — gọi service khác)
+└── provider/    (chỉ payment: PaymentProviderAdapter, MockPaymentProvider, MockGatewaySimulator)
 src/main/resources/application.yml
-src/main/resources/db/migration/V1__init.sql
+src/main/resources/db/migration/V*.sql
 ```
+Service nào không có loại class đó thì không có thư mục tương ứng. Gateway giữ cấu trúc riêng (`web/`, `security/`, `ratelimit/`). Đường dẫn class trong các mục bên dưới (vd. `order/OrderCreator`, `inventory/StockRepository`) là tên package CŨ — class giữ nguyên tên, nay nằm ở thư mục tầng tương ứng.
+**Mở dự án trong IntelliJ: mở thư mục GỐC (`pom.xml` gốc), không mở riêng thư mục service** — mở riêng thì không thấy parent POM/common-lib → toàn bộ import báo đỏ.
 Package gốc: `com.omni.identity`, `com.omni.catalog`, `com.omni.order`, `com.omni.payment`, `com.omni.notification`.
 
 ### `common-lib` (chỉ hạ tầng kỹ thuật + hợp đồng event, KHÔNG chứa entity nghiệp vụ) — ĐÃ CÓ
@@ -286,7 +296,7 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
 |---|---|---|
 | 1 | Thiết kế, hạ tầng Docker, common-lib, khung 5 service + Gateway, bắt đầu Identity | Thiết kế + SQL + env + compose + pom + khung 5 service + common-lib + Gateway tối thiểu: xong |
 | 2 | Identity, Catalog, giỏ hàng, giữ kho, FE cơ bản | **Identity** (08/11), **Catalog** (09/11), **giỏ hàng + giữ kho: xong**. FE: **chưa** |
-| 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | **Tạo đơn, Saga đầu-cuối Order↔Payment, job hết hạn, Payment Mock + webhook, hoàn tiền: xong** (09/11). Notification, FE: **chưa** |
+| 3 | Tạo đơn (Idempotency-Key, snapshot, Outbox), Payment Mock + webhook, Saga, job hết hạn reservation, Notification, FE checkout | **Tạo đơn, Saga đầu-cuối Order↔Payment, job hết hạn, Payment Mock + webhook, hoàn tiền, Notification (UC-07 đạt): xong** (09/11). FE: **chưa** |
 | 4 | Hủy đơn + hoàn tiền, admin tối giản, unit test, k6 UC-05 + 500 rps, UC-07, tài liệu, demo | Chưa |
 
 ### Việc tiếp theo (theo thứ tự)
@@ -308,7 +318,7 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
    - Access token JWT HS256 15 phút (claim sub, email, roles, iss, jti). Refresh token ngẫu nhiên 256 bit, DB lưu SHA-256, xoay vòng theo `family_id`; dùng lại token đã ROTATED → thu hồi cả family (`REFRESH_TOKEN_REUSED`). Hai request refresh cùng token song song → request sau bị coi là reuse (chấp nhận).
    - Sai mật khẩu 5 lần → khóa 15 phút (423 `ACCOUNT_LOCKED`). Email không tồn tại vẫn chạy BCrypt giả (chống dò email). Đổi mật khẩu → thu hồi mọi refresh token.
    - Đăng ký: email chuẩn hóa chữ thường, tự gán CUSTOMER, ghi outbox `user.registered` {userId, email, fullName, phone} + audit. Gán vai trò: ADMIN, audit trước/sau, không tự gỡ ADMIN của mình; vai trò mới có hiệu lực sau khi access token hết hạn/refresh.
-   - **Chưa làm (cố ý):** xác minh email + quên mật khẩu (bảng `one_time_tokens` đã có) → đăng ký đặt luôn `ACTIVE`; admin khóa/mở tài khoản; Swagger.
+   - **Chưa làm (cố ý):** xác minh email → đăng ký đặt luôn `ACTIVE`; admin khóa/mở tài khoản; Swagger. (Quên/đặt lại mật khẩu: xem bước 13.)
 9. ~~Catalog~~ — xong, đã chạy thử 29 kịch bản qua Gateway. Package: `category/`, `brand/`, `product/` (Product, Sku, ProductAdminService, ProductReader, ProductSearchRepository JDBC, SkuAttributes), `image/` (ImageService, StorageService MinIO), `web/` (CatalogPublicController, CatalogAdminController), `support/` (BaseEntity, Slugs, ActiveStatus), `CatalogErrorCode`.
    - Công khai (GET, không cần token): `/api/v1/catalog/categories` (cây ACTIVE), `/brands`, `/products?q&categoryId&brandId&minPrice&maxPrice&sort=RELEVANCE|NEWEST|PRICE_ASC|PRICE_DESC|NAME&page&size` (chỉ PUBLISHED có SKU ACTIVE; lọc danh mục gồm cả con), `/products/{id hoặc slug}`, **`/skus?ids=a,b` cho Order service** (giá, tên, thuộc tính, `sellable` = SKU ACTIVE + sản phẩm PUBLISHED, `maxOrderQty`, ảnh).
    - Quản trị `/api/v1/catalog/admin/**` (CATALOG_STAFF, ADMIN): danh mục/thương hiệu (tạo, sửa), sản phẩm (tạo DRAFT, sửa, `publish` — cần ≥1 SKU ACTIVE, `unpublish`, `archive`), `POST /products/{id}/skus`, `PATCH /skus/{id}` (đổi giá ghi audit `PRICE_CHANGED`), ảnh (`POST /products/{id}/images` multipart `file`, `/images/{id}/primary`, `DELETE /images/{id}`).
@@ -338,7 +348,26 @@ Kế hoạch 4 tuần (bắt đầu ~26/10/2026). **Hiện đang chậm**: theo 
    - API: `GET /api/v1/payments/orders/{orderId}` (giao dịch mới nhất của đơn; tạo bất đồng bộ nên ngay sau đặt hàng có thể 404 vài trăm ms → FE thử lại), `GET /payments/{id}` (kèm lịch sử trạng thái), `GET /payments?status` (FINANCE_STAFF/ADMIN). Khách chỉ xem giao dịch của mình (404 nếu không phải).
    - Cần env: `JWT_SECRET`, `MOCK_WEBHOOK_SECRET` (≥16 ký tự, không có mặc định). `omni.payment.ttl` dùng chung `RESERVATION_TTL`.
    - **Chưa làm:** `VnPayAdapter` + IPN `GET /api/v1/webhooks/vnpay` (thiết kế ở mục "Payment" bên dưới), `queryStatus`, hoàn tiền một phần / hoàn tiền tay cho FINANCE_STAFF, retry hoàn tiền khi provider lỗi (hiện để REFUND_PENDING + log).
-12. Tiếp theo: **Notification** (nghe `#` trên `notification.all-events`, gửi email qua MailHog, chống gửi trùng bằng `notification_logs UNIQUE(event_id, channel)`, UC-07) → **Frontend** → k6 500 rps. Nếu cuối tuần 3 chưa xong → cắt admin.
+12. ~~Notification~~ — xong (09/11). Package: `notify/` (NotificationService, NotificationRepository JDBC, EmailSender, Templates, RetryJob), `messaging/AllEventsListener`, `config/RabbitQueueConfig`. Không có Spring Security, không có API công khai (không route qua Gateway). `V2__order_contacts_and_retry.sql`: bảng `order_contacts` (email theo đơn, lấy từ `order.created`) + cột `recipient, subject, body` trong `notification_logs` để thử lại.
+   - Queue bền `notification.all-events` nghe `#` (+ DLQ). Ánh xạ: `user.registered` → USER_REGISTERED (+ upsert `customer_contacts`); `order.created` → ORDER_CREATED (+ `order_contacts`); `order.confirmed` → ORDER_CONFIRMED; `order.cancelled` → ORDER_CANCELLED (gồm hủy do thanh toán lỗi/hết hạn → KHÔNG gửi thêm PAYMENT_FAILED); `refund.completed` → REFUND_COMPLETED (email tra từ `order_contacts`); event khác bỏ qua. Mẫu lấy từ `notification_templates` (`{{bien}}`), tiền dạng `1.288.000 ₫`, giờ VN. Email chỉ văn bản UTF-8; DB lưu `recipient_masked` dạng `n***@gmail.com`.
+   - **Chống gửi trùng:** INSERT `notification_logs` (QUEUED) ON CONFLICT (event_id, channel) DO NOTHING TRƯỚC khi gửi → event giao lại bị bỏ qua (đã test bằng cách publish lại cùng eventId). Cửa sổ nhỏ còn lại: service chết đúng sau khi SMTP nhận thư mà chưa kịp đánh dấu SENT → RetryJob có thể gửi lại 1 lần (chấp nhận).
+   - **SMTP lỗi:** không ném lỗi ra listener (message vẫn ack, queue không tắc) → giữ QUEUED, `next_retry_at` giãn cách `retry-interval * 2^attempts`, `RetryJob` (SKIP LOCKED) gửi lại, quá 5 lần → FAILED. Đã test: tắt MailHog → đăng ký vẫn 201 → bật lại → SENT ở lần 3.
+   - **UC-07 đã đạt** (`tests/e2e/uc07.mjs`): Notification chạy → 3 email; tắt Notification → đặt + thanh toán vẫn CONFIRMED, 3 event nằm chờ trong queue (0 consumer), không email; bật lại → nhận bù đúng 2 email, không thừa, queue về 0.
+   - **Lưu ý:** queue `notification.all-events` được khai báo khi notification-service khởi động. Nếu chưa từng chạy Notification thì event phát ra lúc đó KHÔNG có queue để vào → mất. Khi demo/triển khai phải chạy Notification ít nhất 1 lần (hoặc khai báo queue trong `definitions.json` của RabbitMQ).
+   - Cấu hình: `MAIL_HOST` (mặc định localhost), `MAIL_PORT` (1025), `MAIL_FROM`, `NOTIFICATION_RETRY_MS` (mặc định 15000). Không cần `JWT_SECRET`.
+13. ~~Nghiệp vụ SRS bổ sung (nhóm A)~~ — xong (11/11), `tests/e2e/test_group_a.mjs` 63 bước + Postman thư mục 11.
+   - **Mã lỗi theo Phụ lục B:** `CommonErrorCode` đổi thành `AUTHENTICATION_REQUIRED` (401), `ACCESS_DENIED` (403), `RESOURCE_NOT_FOUND` (404), `STATE_CONFLICT` (409), `BUSINESS_RULE_VIOLATION` (422), `RATE_LIMIT_EXCEEDED` (429), `UPSTREAM_UNAVAILABLE` (503), `UPSTREAM_TIMEOUT` (504); Gateway dùng cùng mã. `OUT_OF_STOCK` → `INVENTORY_INSUFFICIENT`. Lỗi vi phạm quy tắc nghiệp vụ trả **422** (giữ mã chi tiết): `QUANTITY_EXCEEDS_LIMIT`, `INVALID_STOCK_ADJUSTMENT`, `CART_EMPTY`, `PRODUCT_NOT_PUBLISHABLE`, `CATEGORY_CYCLE`, `ADDRESS_LIMIT_REACHED`, `CANNOT_REMOVE_OWN_ADMIN`, `REFUND_EXCEEDS_PAID`.
+   - **FR-IAM-013 quên/đặt lại mật khẩu:** `POST /auth/forgot-password {email}` luôn 202 (không dò email) → token 256 bit, DB lưu SHA-256 (`one_time_tokens`), TTL `RESET_PASSWORD_TTL` (30m), link cũ bị vô hiệu → outbox `user.password-reset-requested {userId,email,fullName,resetUrl,expiresAt}` → Notification gửi mẫu `PASSWORD_RESET` (V3). `POST /auth/reset-password {token,newPassword}` → đổi mật khẩu, dùng 1 lần, mở khóa đăng nhập, thu hồi mọi refresh token. Link FE: `RESET_PASSWORD_URL` (mặc định `http://localhost:5173/reset-password`). Gateway áp hạn mức 10/phút cho login, forgot-password, reset-password. Notification xóa `body` khỏi `notification_logs` sau khi gửi (link chứa token).
+   - **FR-IAM-012:** `POST /users/me/sessions/revoke` (đăng xuất mọi thiết bị), `POST /users/{id}/sessions/revoke` (ADMIN, audit `SESSIONS_REVOKED`). Access token còn sống tối đa 15 phút (JWT stateless).
+   - **FR-CAT-014/015/017/018:** `q` khớp thêm mã SKU, tên thương hiệu, tên danh mục (cả danh mục cha). Lọc `inStock=true` và `attr.<tên>=<giá trị>` (tối đa 5, phải có 1 SKU ACTIVE khớp tất cả, dùng `attributes @>` + GIN). Catalog giữ bản sao `skus.in_stock` + `stock_version` (V3): Order phát `inventory.availability-changed {skuId,inStock,available,version}` CHỈ khi SKU chuyển còn↔hết (không tràn event khi tải cao); Catalog nghe queue `catalog.inventory-events` (+DLQ), bỏ qua event có version cũ. `ProductSummary`/`SkuResponse` có `inStock`. Lệch dữ liệu → `POST /inventory/availability/republish` (INVENTORY_STAFF/ADMIN).
+   - **FR-ORD-013:** `GET /orders/manage?status&code&customerId&email&from&to` (code/email: chứa chuỗi, không phân biệt hoa thường; from/to ISO-8601 theo `createdAt`).
+   - **FR-ORD-015:** ship/complete phát `order.status-changed {..., fromStatus, toStatus}` → email `ORDER_STATUS_CHANGED` ("Đang giao hàng", "Đã giao thành công").
+   - **FR-ORD-020:** hủy đơn đã CANCELLED → 200 trả đơn hiện tại (không nhả kho/hoàn tiền lần 2) — trước đây 409.
+   - **Kho:** `GET /inventory/reservations?skuId&orderId&status`, `GET /inventory/movements?skuId&type` (INVENTORY_STAFF/ADMIN).
+   - **FR-PAY-014..017 hoàn tiền thủ công:** `POST /payments/{id}/refunds {amount?, reason}` + header `Idempotency-Key` (FINANCE_STAFF/ADMIN). Bỏ `amount` = hoàn hết phần còn lại; **có hoàn một phần** (bỏ khỏi danh sách cắt bỏ). Cùng key → 200 `Idempotent-Replayed`; khác nội dung → 409; vượt số còn lại → 422 `REFUND_EXCEEDS_PAID`; đã hoàn hết/chưa thu → 409 `PAYMENT_NOT_REFUNDABLE`. Audit `REFUND_REQUESTED`, lịch sử `payment_status_history` source STAFF. `GET /payments/{id}/refunds` (chủ đơn/nhân viên). `refund.completed` thêm `refundedTotal, fullyRefunded` → Order đặt `PARTIALLY_REFUNDED`/`REFUNDED`. Dùng để can thiệp khi hoàn tiền tự động lỗi (REFUND_PENDING).
+   - **FR-SAGA-010:** `GET /orders/ops/sagas?state&orderId` (MANUAL_INTERVENTION lên đầu), `POST /orders/ops/sagas/{orderId}/compensate {reason}` (nhả kho, hủy, hoàn tiền nếu đã thu; audit `SAGA_MANUAL_COMPENSATE`), `GET /orders/ops/dlq` + `POST /orders/ops/dlq/replay` (ORDER_STAFF/ADMIN), `GET /payments/ops/dlq` + `/replay` (FINANCE_STAFF/ADMIN). `common-lib/messaging/DeadLetterService`: peek không lấy mất message, replay qua default exchange về đúng queue gốc (consumer idempotent), audit `DLQ_REPLAYED`.
+   - **Sửa lỗi Saga:** thanh toán lệch số tiền (MANUAL_INTERVENTION) giờ lưu `paymentStatus=SUCCEEDED` → khi bù/hết hạn sẽ phát `order.cancelled{refundRequired:true}` (trước đây job hết hạn hủy đơn mà KHÔNG hoàn tiền).
+14. Tiếp theo: **Frontend** (React + Vite: danh sách/chi tiết sản phẩm, giỏ, đăng ký/đăng nhập, checkout + trang `/mock-pay`, lịch sử đơn; admin tối giản) → **k6 500 rps / 15 phút** → `docker-compose.yml` đủ 6 service + HTTPS Gateway → tài liệu, demo. VNPay nếu giảng viên yêu cầu.
 
 ### Payment (thiết kế đã thống nhất)
 - Interface `PaymentProviderAdapter { createCheckout, verifyWebhookSignature, queryStatus, refund }`; chọn bằng `PAYMENT_PROVIDER=MOCK|VNPAY`.

@@ -1,5 +1,6 @@
 package com.omni.common.autoconfig;
 
+import com.omni.common.messaging.DeadLetterService;
 import com.omni.common.messaging.Messaging;
 import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -33,5 +34,11 @@ public class CommonMessagingAutoConfiguration {
     @ConditionalOnMissingBean(MessageConverter.class)
     public MessageConverter omniJsonMessageConverter(JsonMapper jsonMapper) {
         return new JacksonJsonMessageConverter(jsonMapper);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public DeadLetterService omniDeadLetterService(RabbitTemplate rabbitTemplate) {
+        return new DeadLetterService(rabbitTemplate);
     }
 }

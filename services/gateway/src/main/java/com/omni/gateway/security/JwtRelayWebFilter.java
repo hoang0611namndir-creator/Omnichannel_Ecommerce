@@ -69,7 +69,7 @@ public class JwtRelayWebFilter implements WebFilter, Ordered {
                 .flatMap(chain::filter)
                 .onErrorResume(org.springframework.security.oauth2.jwt.JwtException.class, ex -> {
                     log.debug("[{}] JWT không hợp lệ: {}", CorrelationIdWebFilter.of(exchange), ex.getMessage());
-                    return writer.write(exchange, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
+                    return writer.write(exchange, HttpStatus.UNAUTHORIZED, "AUTHENTICATION_REQUIRED",
                             "Chưa đăng nhập hoặc token không hợp lệ");
                 });
     }

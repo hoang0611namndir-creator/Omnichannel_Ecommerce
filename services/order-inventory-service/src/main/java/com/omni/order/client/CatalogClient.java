@@ -2,7 +2,7 @@ package com.omni.order.client;
 
 import com.omni.common.api.BusinessException;
 import com.omni.common.web.CorrelationId;
-import com.omni.order.OrderErrorCode;
+import com.omni.order.exception.OrderErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -68,7 +68,7 @@ public class CatalogClient {
                     : result.stream().collect(Collectors.toMap(SkuInfo::skuId, Function.identity()));
         } catch (RestClientException e) {
             log.warn("Gọi Catalog lỗi: {}", e.getMessage());
-            throw new BusinessException(OrderErrorCode.CATALOG_UNAVAILABLE);
+            throw new BusinessException(OrderErrorCode.UPSTREAM_UNAVAILABLE);
         }
     }
 }

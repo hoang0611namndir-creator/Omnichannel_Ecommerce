@@ -72,12 +72,12 @@ public class GlobalExceptionHandler {
     /** Hai người cùng sửa một bản ghi (@Version) → người sau nhận 409. */
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ResponseEntity<ErrorResponse> handleOptimisticLock(OptimisticLockingFailureException ex) {
-        return build(CommonErrorCode.CONFLICT, "Dữ liệu đã bị thay đổi bởi thao tác khác, vui lòng tải lại", null);
+        return build(CommonErrorCode.STATE_CONFLICT, "Dữ liệu đã bị thay đổi bởi thao tác khác, vui lòng tải lại", null);
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotFound(NoResourceFoundException ex) {
-        return build(CommonErrorCode.NOT_FOUND, null, null);
+        return build(CommonErrorCode.RESOURCE_NOT_FOUND, null, null);
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

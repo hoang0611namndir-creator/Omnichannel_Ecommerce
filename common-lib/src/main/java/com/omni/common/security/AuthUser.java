@@ -25,7 +25,7 @@ public record AuthUser(UUID id, String email, Set<String> roles) {
 
     /** @throws BusinessException UNAUTHORIZED nếu request không có JWT hợp lệ */
     public static AuthUser current() {
-        return currentOptional().orElseThrow(() -> new BusinessException(CommonErrorCode.UNAUTHORIZED));
+        return currentOptional().orElseThrow(() -> new BusinessException(CommonErrorCode.AUTHENTICATION_REQUIRED));
     }
 
     /** Rỗng với khách vãng lai (không gửi JWT). */

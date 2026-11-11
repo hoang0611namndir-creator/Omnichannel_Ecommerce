@@ -37,12 +37,12 @@ public class GatewayErrorHandler implements WebExceptionHandler {
 
         if (hasCause(ex, ConnectException.class)) {
             log.warn("[{}] Không kết nối được service cho {}: {}", correlationId, path, ex.getMessage());
-            return writer.write(exchange, HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE",
+            return writer.write(exchange, HttpStatus.SERVICE_UNAVAILABLE, "UPSTREAM_UNAVAILABLE",
                     "Dịch vụ tạm thời không khả dụng");
         }
         if (hasCause(ex, TimeoutException.class)) {
             log.warn("[{}] Quá thời gian chờ service cho {}", correlationId, path);
-            return writer.write(exchange, HttpStatus.GATEWAY_TIMEOUT, "GATEWAY_TIMEOUT",
+            return writer.write(exchange, HttpStatus.GATEWAY_TIMEOUT, "UPSTREAM_TIMEOUT",
                     "Dịch vụ phản hồi quá chậm");
         }
         if (ex instanceof ResponseStatusException rse) {
@@ -58,12 +58,12 @@ public class GatewayErrorHandler implements WebExceptionHandler {
             status = HttpStatus.INTERNAL_SERVER_ERROR;
         }
         return switch (status) {
-            case NOT_FOUND -> writer.write(exchange, status, "NOT_FOUND", "Không tìm thấy tài nguyên");
+            case NOT_FOUND -> writer.write(exchange, status, "RESOURCE_NOT_FOUND", "Không tìm thấy tài nguyên");
             case METHOD_NOT_ALLOWED -> writer.write(exchange, status, "METHOD_NOT_ALLOWED",
                     "Phương thức không được hỗ trợ");
             case SERVICE_UNAVAILABLE, BAD_GATEWAY -> writer.write(exchange, HttpStatus.SERVICE_UNAVAILABLE,
-                    "SERVICE_UNAVAILABLE", "Dịch vụ tạm thời không khả dụng");
-            case GATEWAY_TIMEOUT -> writer.write(exchange, status, "GATEWAY_TIMEOUT", "Dịch vụ phản hồi quá chậm");
+                    "UPSTREAM_UNAVAILABLE", "Dịch vụ tạm thời không khả dụng");
+            case GATEWAY_TIMEOUT -> writer.write(exchange, status, "UPSTREAM_TIMEOUT", "Dịch vụ phản hồi quá chậm");
             default -> status.is4xxClientError()
                     ? writer.write(exchange, status, "MALFORMED_REQUEST", "Request không hợp lệ")
                     : writer.write(exchange, HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Lỗi hệ thống");

@@ -1,6 +1,6 @@
 package com.omni.payment.provider;
 
-import com.omni.payment.payment.Payment;
+import com.omni.payment.entity.Payment;
 
 /**
  * Cổng thanh toán (Mock, VNPay...). Chọn bằng PAYMENT_PROVIDER.

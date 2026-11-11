@@ -1,6 +1,6 @@
 package com.omni.payment.provider;
 
-import com.omni.payment.payment.Payment;
+import com.omni.payment.entity.Payment;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;

@@ -21,13 +21,13 @@ public class SecurityExceptionAdvice {
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex) {
-        return ResponseEntity.status(CommonErrorCode.FORBIDDEN.status())
-                .body(ErrorResponse.of(CommonErrorCode.FORBIDDEN, null, null, CorrelationId.current()));
+        return ResponseEntity.status(CommonErrorCode.ACCESS_DENIED.status())
+                .body(ErrorResponse.of(CommonErrorCode.ACCESS_DENIED, null, null, CorrelationId.current()));
     }
 
     @ExceptionHandler(AuthenticationException.class)
     public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException ex) {
-        return ResponseEntity.status(CommonErrorCode.UNAUTHORIZED.status())
-                .body(ErrorResponse.of(CommonErrorCode.UNAUTHORIZED, null, null, CorrelationId.current()));
+        return ResponseEntity.status(CommonErrorCode.AUTHENTICATION_REQUIRED.status())
+                .body(ErrorResponse.of(CommonErrorCode.AUTHENTICATION_REQUIRED, null, null, CorrelationId.current()));
     }
 }

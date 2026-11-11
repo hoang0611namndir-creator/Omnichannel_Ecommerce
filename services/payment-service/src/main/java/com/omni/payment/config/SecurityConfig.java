@@ -20,6 +20,8 @@ public class SecurityConfig {
                 .requestMatchers("/api/v1/webhooks/**").permitAll()
                 // Danh sách mọi giao dịch: chỉ tài chính / admin
                 .requestMatchers(HttpMethod.GET, "/api/v1/payments").hasAnyRole(Roles.FINANCE_STAFF, Roles.ADMIN)
+                .requestMatchers(HttpMethod.POST, "/api/v1/payments/*/refunds").hasAnyRole(Roles.FINANCE_STAFF, Roles.ADMIN)
+                .requestMatchers("/api/v1/payments/ops/**").hasAnyRole(Roles.FINANCE_STAFF, Roles.ADMIN)
                 .anyRequest().authenticated());
         return http.build();
     }

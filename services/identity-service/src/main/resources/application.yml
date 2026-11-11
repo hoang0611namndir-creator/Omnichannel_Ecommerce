@@ -47,3 +47,8 @@ omni:
     issuer: ${JWT_ISSUER:omni-identity}
     access-ttl: ${JWT_ACCESS_TTL:15m}
     refresh-ttl: ${JWT_REFRESH_TTL:7d}
+  identity:
+    reset-password:
+      ttl: ${RESET_PASSWORD_TTL:30m}
+      # Trang FE nhận ?token=... rồi gọi POST /auth/reset-password
+      url: ${RESET_PASSWORD_URL:http://localhost:5173/reset-password}

@@ -3,7 +3,7 @@ package com.omni.order.messaging;
 import com.omni.common.event.EventTypes;
 import com.omni.common.inbox.IdempotentConsumer;
 import com.omni.common.web.CorrelationId;
-import com.omni.order.order.OrderLifecycleService;
+import com.omni.order.service.OrderLifecycleService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -22,7 +22,7 @@ import java.util.UUID;
  *   <li>Xử lý lỗi → ném exception → Spring AMQP thử lại 3 lần → vẫn lỗi thì sang order.payment-events.dlq.</li>
  * </ul>
  * Payload: payment.succeeded {orderId, paymentId, amount}, payment.failed {orderId, paymentId, reason},
- * refund.completed {orderId, refundId, amount}.
+ * refund.completed {orderId, refundId, amount, fullyRefunded}.
  */
 @Component
 public class PaymentEventsListener {
@@ -61,7 +61,8 @@ public class PaymentEventsListener {
         switch (type) {
             case EventTypes.PAYMENT_SUCCEEDED -> lifecycle.onPaymentSucceeded(orderId, p.path("amount").asLong());
             case EventTypes.PAYMENT_FAILED -> lifecycle.onPaymentFailed(orderId, p.path("reason").asString(""));
-            case EventTypes.REFUND_COMPLETED -> lifecycle.onRefundCompleted(orderId);
+            case EventTypes.REFUND_COMPLETED -> lifecycle.onRefundCompleted(orderId,
+                    p.path("fullyRefunded").asBoolean(true));
             default -> log.warn("Bỏ qua event không hỗ trợ: {}", type);
         }
     }
