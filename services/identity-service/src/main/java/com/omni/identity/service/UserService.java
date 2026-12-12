@@ -38,9 +38,11 @@ public class UserService {
     private final RefreshTokenRepository refreshTokens;
     private final PasswordEncoder passwordEncoder;
     private final AuditLogger audit;
+    private final TokenRevocationService revocation;
 
     public UserService(UserRepository users, UserRoleRepository userRoles, RefreshTokenRepository refreshTokens,
-                       PasswordEncoder passwordEncoder, AuditLogger audit) {
+                       PasswordEncoder passwordEncoder, AuditLogger audit, TokenRevocationService revocation) {
+        this.revocation = revocation;
         this.users = users;
         this.userRoles = userRoles;
         this.refreshTokens = refreshTokens;
@@ -83,6 +85,7 @@ public class UserService {
         }
         user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
         refreshTokens.revokeAllOfUser(userId, RefreshToken.REASON_PASSWORD_CHANGED, Instant.now());
+        revocation.revokeAllAccessTokens(userId);
         audit.log(userId, "PASSWORD_CHANGED", "User", userId, null, null, ip);
     }
 
@@ -121,7 +124,10 @@ public class UserService {
 
         audit.log(adminId, "ROLE_ASSIGNED", "User", userId,
                 Map.of("roles", before), Map.of("roles", after), ip);
-        // Vai trò mới có hiệu lực khi access token hiện tại hết hạn (tối đa JWT_ACCESS_TTL) hoặc khi refresh.
+        if (!before.equals(after)) {
+            // Token cũ mang vai trò cũ → chặn ngay; user refresh/đăng nhập lại để nhận token có vai trò mới
+            revocation.revokeAllAccessTokens(userId);
+        }
         return UserResponse.of(user, after);
     }
 
@@ -136,6 +142,7 @@ public class UserService {
         load(userId);
         String reason = actorId.equals(userId) ? RefreshToken.REASON_REVOKE_ALL : RefreshToken.REASON_ADMIN;
         int revoked = refreshTokens.revokeAllOfUser(userId, reason, Instant.now());
+        revocation.revokeAllAccessTokens(userId); // chặn luôn access token đang dùng (không chờ hết hạn)
         audit.log(actorId, "SESSIONS_REVOKED", "User", userId, null, Map.of("revoked", revoked, "reason", reason), ip);
         return revoked;
     }

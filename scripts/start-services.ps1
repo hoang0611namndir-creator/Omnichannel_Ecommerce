@@ -33,7 +33,9 @@ if ($Build) {
 }
 
 # 3. Nạp biến bí mật từ .env (chỉ các biến cần khi chạy ngoài Docker)
-foreach ($k in "JWT_SECRET", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "MOCK_WEBHOOK_SECRET", "MAIL_FROM") {
+foreach ($k in "JWT_SECRET", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD", "MOCK_WEBHOOK_SECRET", "MAIL_FROM",
+               "PAYMENT_PROVIDER", "VNPAY_TMN_CODE", "VNPAY_HASH_SECRET", "VNPAY_PAY_URL", "VNPAY_API_URL",
+               "VNPAY_RETURN_URL", "JWT_ACCESS_TTL", "JWT_REFRESH_TTL") {
     $line = Get-Content .env | Where-Object { $_ -match "^$k=" } | Select-Object -First 1
     if ($line) { Set-Item "env:$k" $line.Substring($k.Length + 1).Trim() }
 }

@@ -25,6 +25,7 @@ import java.util.UUID;
 @Service
 public class TokenService {
 
+    public static final String CLAIM_IAT_MS = "iat_ms";
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final JwtEncoder jwtEncoder;
@@ -44,6 +45,8 @@ public class TokenService {
                 .expiresAt(now.plus(props.accessTtl()))
                 .claim(AuthUser.CLAIM_EMAIL, user.getEmail())
                 .claim(AuthUser.CLAIM_ROLES, List.copyOf(roles))
+                // Thời điểm cấp theo mili giây — Gateway so với revoked_before:<userId> (iat chuẩn chỉ tới giây)
+                .claim(CLAIM_IAT_MS, now.toEpochMilli())
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
         return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();

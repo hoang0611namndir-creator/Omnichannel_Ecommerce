@@ -1,6 +1,6 @@
 # Bộ test chức năng bằng Postman
 
-83 test case, chia 11 thư mục theo luồng nghiệp vụ. Mỗi request = 1 test case, có sẵn body mẫu, script tự lưu
+111 test case, chia 13 thư mục theo luồng nghiệp vụ. Mỗi request = 1 test case, có sẵn body mẫu, script tự lưu
 token/id cho request sau, và phần **Tests** tự kiểm tra kết quả (hiện PASS/FAIL ở tab *Test Results*).
 
 | File | Dùng để |
@@ -53,6 +53,8 @@ npx newman run tests/postman/Omni.postman_collection.json -e tests/postman/Omni-
 | 08 Vận hành | Nhân viên giao hàng / hoàn tất; khách không hủy được đơn đang giao |
 | 09 Kho | Xem còn hàng, nhập/điều chỉnh kho, chặn làm tồn âm |
 | 10 Bảo mật webhook | Không chữ ký, replay, sai số tiền, hợp lệ, gửi trùng |
+| 11 Nghiệp vụ bổ sung | Quên mật khẩu, thu hồi phiên, tìm/lọc mở rộng, tìm đơn cho nhân viên, kho, hoàn tiền thủ công, Saga/DLQ |
+| 12 Email thông báo (MailHog) | Đọc hộp thư MailHog (`{{mailhogUrl}}`): đủ các loại email cho khách A, không gửi trùng, khách B không nhận nhầm, email chưa đăng ký không nhận thư đặt lại |
 
 Request tên **"[Lỗi] ..."** là test case *mong đợi lỗi* — PASS khi hệ thống trả đúng mã HTTP + `code` lỗi.
 

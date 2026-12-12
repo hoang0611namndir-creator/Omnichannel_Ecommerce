@@ -6,6 +6,9 @@ import com.omni.identity.service.PasswordResetService;
 import com.omni.identity.dto.AuthDtos.ForgotPasswordRequest;
 import com.omni.identity.dto.AuthDtos.ResetPasswordRequest;
 import java.util.Map;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import com.omni.identity.dto.AuthDtos.LoginRequest;
 import com.omni.identity.dto.AuthDtos.RefreshRequest;
 import com.omni.identity.dto.AuthDtos.RegisterRequest;
@@ -52,7 +55,10 @@ public class AuthController {
     @PostMapping("/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void logout(@Valid @RequestBody RefreshRequest req) {
-        authService.logout(req.refreshToken());
+        // Có Bearer hợp lệ kèm theo → Spring Security đã đặt JwtAuthenticationToken → chặn luôn access token này
+        Jwt jwt = SecurityContextHolder.getContext().getAuthentication() instanceof JwtAuthenticationToken t
+                ? t.getToken() : null;
+        authService.logout(req.refreshToken(), jwt == null ? null : jwt.getId(), jwt == null ? null : jwt.getExpiresAt());
     }
 
     /**

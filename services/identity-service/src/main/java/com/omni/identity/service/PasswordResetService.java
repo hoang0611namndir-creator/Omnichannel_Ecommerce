@@ -46,12 +46,14 @@ public class PasswordResetService {
     private final PasswordEncoder passwordEncoder;
     private final OutboxService outbox;
     private final AuditLogger audit;
+    private final TokenRevocationService revocation;
     private final Duration ttl;
     private final String resetUrl;
 
     public PasswordResetService(UserRepository users, OneTimeTokenRepository tokens,
                                 RefreshTokenRepository refreshTokens, TokenService tokenService,
                                 PasswordEncoder passwordEncoder, OutboxService outbox, AuditLogger audit,
+                                TokenRevocationService revocation,
                                 @Value("${omni.identity.reset-password.ttl:30m}") Duration ttl,
                                 @Value("${omni.identity.reset-password.url}") String resetUrl) {
         this.users = users;
@@ -61,6 +63,7 @@ public class PasswordResetService {
         this.passwordEncoder = passwordEncoder;
         this.outbox = outbox;
         this.audit = audit;
+        this.revocation = revocation;
         this.ttl = ttl;
         this.resetUrl = resetUrl;
     }
@@ -104,6 +107,7 @@ public class PasswordResetService {
         users.saveAndFlush(user);
         tokens.markUsed(t.id());
         int revoked = refreshTokens.revokeAllOfUser(user.getId(), RefreshToken.REASON_PASSWORD_RESET, now);
+        revocation.revokeAllAccessTokens(user.getId());
         audit.log(user.getId(), "PASSWORD_RESET", "User", user.getId(), null,
                 Map.of("revokedSessions", revoked), ip);
     }

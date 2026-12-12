@@ -47,12 +47,14 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final OutboxService outbox;
     private final AuditLogger audit;
+    private final TokenRevocationService revocation;
     /** Hash giả để so khi email không tồn tại → thời gian phản hồi như nhau, không dò được email. */
     private final String dummyHash;
 
     public AuthService(UserRepository users, UserRoleRepository userRoles, RefreshTokenRepository refreshTokens,
                        TokenService tokenService, PasswordEncoder passwordEncoder, OutboxService outbox,
-                       AuditLogger audit) {
+                       AuditLogger audit, TokenRevocationService revocation) {
+        this.revocation = revocation;
         this.users = users;
         this.userRoles = userRoles;
         this.refreshTokens = refreshTokens;
@@ -153,6 +155,7 @@ public class AuthService {
             if (RefreshToken.REASON_ROTATED.equals(current.getRevokedReason())) {
                 int revoked = refreshTokens.revokeFamily(current.getFamilyId(),
                         RefreshToken.REASON_REUSE_DETECTED, now);
+                revocation.revokeAllAccessTokens(current.getUserId()); // nghi bị đánh cắp → chặn cả access token
                 audit.log(null, "REFRESH_TOKEN_REUSE_DETECTED", "User", current.getUserId(), null,
                         Map.of("familyId", current.getFamilyId().toString(), "revoked", revoked),
                         client.ipAddress());
@@ -170,6 +173,7 @@ public class AuthService {
                 .orElseThrow(() -> new BusinessException(IdentityErrorCode.INVALID_REFRESH_TOKEN));
         if (user.getStatus() != UserStatus.ACTIVE && user.getStatus() != UserStatus.PENDING_VERIFICATION) {
             refreshTokens.revokeFamily(current.getFamilyId(), RefreshToken.REASON_ADMIN, now);
+            revocation.revokeAllAccessTokens(user.getId());
             throw new BusinessException(IdentityErrorCode.ACCOUNT_DISABLED);
         }
 
@@ -182,12 +186,16 @@ public class AuthService {
 
     // ------------------------------------------------------------------ đăng xuất
 
-    /** Idempotent: token không tồn tại / đã thu hồi vẫn trả thành công. */
+    /**
+     * Idempotent: token không tồn tại / đã thu hồi vẫn trả thành công.
+     * Nếu request kèm access token (Bearer) thì chặn luôn token đó trên Gateway — đăng xuất có hiệu lực ngay.
+     */
     @Transactional
-    public void logout(String refreshTokenValue) {
+    public void logout(String refreshTokenValue, String accessTokenJti, Instant accessTokenExpiresAt) {
         refreshTokens.findByHashForUpdate(tokenService.hash(refreshTokenValue))
                 .filter(t -> !t.isRevoked())
                 .ifPresent(t -> t.revoke(RefreshToken.REASON_LOGOUT, Instant.now()));
+        revocation.revokeAccessToken(accessTokenJti, accessTokenExpiresAt);
     }
 
     // ------------------------------------------------------------------ nội bộ

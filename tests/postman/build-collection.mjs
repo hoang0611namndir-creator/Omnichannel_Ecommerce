@@ -34,7 +34,7 @@ function tc(name, method, path, { auth = 'customer', body, rawBody, headers = {}
       ...(body !== undefined || rawBody !== undefined ? [{ key: 'Content-Type', value: 'application/json' }] : []),
       ...Object.entries(headers).map(([key, value]) => ({ key, value })),
     ],
-    url: `{{baseUrl}}${path}`,
+    url: path.startsWith("{{") ? path : `{{baseUrl}}${path}`, // "{{mailhogUrl}}/..." gọi thẳng MailHog
   };
   if (desc) request.description = desc;
   if (body !== undefined || rawBody !== undefined) {
@@ -51,6 +51,21 @@ function tc(name, method, path, { auth = 'customer', body, rawBody, headers = {}
   return { name, event, request };
 }
 const folder = (name, description, item) => ({ name, description, item });
+
+/** Script đọc hộp thư MailHog: giải mã tiêu đề (=?UTF-8?B|Q?...?=) và nội dung (base64 / quoted-printable). */
+// String.raw: giữ nguyên dấu \ trong regex khi chép sang script Postman
+const MAIL_PARSE = String.raw`const qp = (s) => decodeURIComponent(s.replace(/%/g, "%25").replace(/=([0-9A-F]{2})/gi, "%$1"));
+const word = (s) => (s || "").replace(/\?=\s+=\?/g, "?==?").replace(/=\?UTF-8\?([BQ])\?([^?]*)\?=/gi,
+  (_, e, t) => e.toUpperCase() === "B" ? CryptoJS.enc.Base64.parse(t).toString(CryptoJS.enc.Utf8) : qp(t.replace(/_/g, " ")));
+const mails = pm.response.json().items.map((m) => {
+  const h = m.Content.Headers; const enc = ((h["Content-Transfer-Encoding"] || [""])[0] || "").toLowerCase();
+  let body = m.Content.Body;
+  if (enc === "base64") body = CryptoJS.enc.Base64.parse(body.replace(/\s/g, "")).toString(CryptoJS.enc.Utf8);
+  else if (enc === "quoted-printable") body = qp(body.replace(/=\r?\n/g, ""));
+  return { subject: word((h.Subject || [""])[0]), body };
+});
+const has = (part) => mails.some((m) => m.subject.includes(part));
+console.log("Email nhận được:", mails.map((m) => m.subject));`.split('\n');
 
 // ---------------------------------------------------------------- test cases
 const items = [
@@ -113,7 +128,15 @@ const items = [
       auth: 'none', status: 401,
       rawBody: '{\n  "refreshToken": "{{oldRefreshToken}}"\n}',
       tests: expectCode('REFRESH_TOKEN_REUSED'),
-      desc: 'Access token hiện tại vẫn dùng được tới khi hết hạn (15 phút).',
+      desc: 'Hệ thống coi là token bị đánh cắp: thu hồi mọi refresh token VÀ chặn ngay access token đang dùng (danh sách chặn Redis).',
+    }),
+    tc('[Lỗi] Access token đang dùng cũng bị chặn ngay', 'GET', '/users/me', {
+      status: 401, tests: expectCode('AUTHENTICATION_REQUIRED'),
+    }),
+    tc('Đăng nhập lại khách A (lấy token mới)', 'POST', '/auth/login', {
+      auth: 'none',
+      rawBody: '{\n  "email": "{{customerEmail}}",\n  "password": "{{password}}"\n}',
+      tests: [...save('token', 'pm.response.json().accessToken'), ...save('refreshToken', 'pm.response.json().refreshToken')],
     }),
     tc('[Lỗi] Đăng ký trùng email', 'POST', '/auth/register', {
       auth: 'none', status: 409,
@@ -381,6 +404,10 @@ const items = [
     tc('Khách B: đăng xuất mọi thiết bị', 'POST', '/users/me/sessions/revoke', {
       auth: 'other', tests: [`pm.test("Thu hồi ≥ 1 phiên", () => pm.expect(pm.response.json().revokedSessions).to.be.at.least(1));`],
     }),
+    tc('[Lỗi] Khách B dùng lại access token cũ → bị chặn ngay', 'GET', '/users/me', {
+      auth: 'other', status: 401, tests: expectCode('AUTHENTICATION_REQUIRED'),
+      desc: 'Gateway tra danh sách chặn trên Redis (revoked_before:<userId>) — không chờ token hết hạn.',
+    }),
     tc('[Lỗi] Khách thu hồi phiên người khác', 'POST', '/users/{{adminUserId}}/sessions/revoke', {
       status: 403, tests: expectCode('ACCESS_DENIED'),
     }),
@@ -430,6 +457,39 @@ const items = [
     tc('DLQ của Payment', 'GET', '/payments/ops/dlq', { auth: 'admin' }),
     tc('[Lỗi] Khách xem saga', 'GET', '/orders/ops/sagas', { status: 403, tests: expectCode('ACCESS_DENIED') }),
   ]),
+
+  folder('12 Email thông báo (MailHog)', [
+    'Kiểm tra email Notification đã gửi, đọc qua API của MailHog (http://localhost:8025 — không qua Gateway).',
+    'Chạy SAU các thư mục 00–11 (cần đơn hàng, thanh toán, hủy, hoàn tiền, giao hàng, quên mật khẩu của khách A).',
+    'Xem trực quan: mở http://localhost:8025.',
+  ].join(' '), [
+    tc('Hộp thư khách A: đủ các loại email', 'GET', '{{mailhogUrl}}/api/v2/search?kind=to&query={{customerEmail}}&limit=100', {
+      auth: 'none', pre: wait(3000),
+      tests: [...MAIL_PARSE,
+        'pm.test("Chào mừng khi đăng ký", () => pm.expect(has("Chào mừng")).to.be.true);',
+        'pm.test("Đã nhận đơn hàng", () => pm.expect(has("Đã nhận đơn hàng")).to.be.true);',
+        'pm.test("Đơn đã được xác nhận (thanh toán thành công)", () => pm.expect(has("đã được xác nhận")).to.be.true);',
+        'pm.test("Đơn đã bị hủy", () => pm.expect(has("đã bị hủy")).to.be.true);',
+        'pm.test("Hoàn tiền", () => pm.expect(has("Hoàn tiền")).to.be.true);',
+        'pm.test("Đang giao hàng", () => pm.expect(mails.some((m) => m.subject.includes("Cập nhật đơn hàng") && m.body.includes("Đang giao hàng"))).to.be.true);',
+        'pm.test("Đã giao thành công", () => pm.expect(mails.some((m) => m.subject.includes("Cập nhật đơn hàng") && m.body.includes("Đã giao thành công"))).to.be.true);',
+        'pm.test("Đặt lại mật khẩu có link chứa token", () => pm.expect(mails.some((m) => m.subject.includes("Đặt lại mật khẩu") && /token=[A-Za-z0-9_-]{20,}/.test(m.body))).to.be.true);',
+        'const dupOf = (part) => { const s = mails.filter((m) => m.subject.includes(part)).map((m) => m.subject); return s.length - new Set(s).size; };',
+        'pm.test("Không gửi trùng: mỗi đơn chỉ 1 email \\"Đã nhận\\" và 1 email \\"Đã xác nhận\\"", () => { pm.expect(dupOf("Đã nhận đơn hàng")).to.eql(0); pm.expect(dupOf("đã được xác nhận")).to.eql(0); });',
+      ],
+    }),
+    tc('Hộp thư khách B: chỉ có email của B', 'GET', '{{mailhogUrl}}/api/v2/search?kind=to&query={{otherEmail}}&limit=100', {
+      auth: 'none',
+      tests: [...MAIL_PARSE,
+        'pm.test("Có email chào mừng", () => pm.expect(has("Chào mừng")).to.be.true);',
+        'pm.test("Không nhận email đơn hàng của khách A", () => pm.expect(has("ORD-")).to.be.false);',
+      ],
+    }),
+    tc('Email chưa đăng ký không nhận thư đặt lại mật khẩu', 'GET', '{{mailhogUrl}}/api/v2/search?kind=to&query=khong-ton-tai@test.vn&limit=10', {
+      auth: 'none',
+      tests: ['pm.test("0 email (API vẫn trả 202 để không lộ email nào đã đăng ký)", () => pm.expect(pm.response.json().total).to.eql(0));'],
+    }),
+  ]),
 ];
 
 /** Webhook có ký HMAC (pre-request tự tạo body + chữ ký). */
@@ -477,6 +537,7 @@ const environment = {
   name: 'Omni Local',
   values: [
     { key: 'baseUrl', value: 'http://localhost:8080/api/v1', type: 'default', enabled: true },
+    { key: 'mailhogUrl', value: 'http://localhost:8025', type: 'default', enabled: true },
     { key: 'password', value: 'Matkhau123', type: 'default', enabled: true },
     { key: 'mockWebhookSecret', value: '<dán MOCK_WEBHOOK_SECRET trong .env>', type: 'secret', enabled: true },
     ...['customerEmail', 'otherEmail', 'token', 'refreshToken', 'oldRefreshToken', 'otherToken', 'adminToken', 'addressId',

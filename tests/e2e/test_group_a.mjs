@@ -46,7 +46,16 @@ async function register(tag) {
   await api('POST', '/auth/register', { body: { email, password: 'Matkhau123', fullName: 'Khach ' + tag } });
   return email;
 }
-const login = (email, password = 'Matkhau123') => api('POST', '/auth/login', { body: { email, password } });
+/** Đăng nhập; gặp 429 (Gateway giới hạn 10 lần/phút) thì chờ Retry-After rồi thử lại. */
+async function login(email, password = 'Matkhau123') {
+  for (;;) {
+    const r = await api('POST', '/auth/login', { body: { email, password } });
+    if (r.status !== 429) return r;
+    const wait = Number(r.headers.get('retry-after') ?? 60);
+    console.log(`   (bị giới hạn đăng nhập, chờ ${wait}s)`);
+    await sleep(wait * 1000 + 500);
+  }
+}
 
 /** Lấy thư mới nhất gửi tới email từ MailHog, giải mã base64 / quoted-printable. */
 async function mailTo(email, subjectPart) {
@@ -113,6 +122,7 @@ r = await api('POST', '/auth/reset-password', { body: { token, newPassword: 'Mat
 check('Dùng lại token lần 2 → 400 (dùng một lần)', r.status === 400 && r.body.code === 'INVALID_RESET_TOKEN', r.body.code);
 r = await api('POST', '/auth/refresh', { body: { refreshToken: sessionOld.refreshToken } });
 check('Refresh token cũ bị thu hồi sau khi đặt lại', r.status === 401, r.body.code);
+check('Access token cũ bị chặn NGAY sau khi đặt lại (danh sách chặn Redis)', (await api('GET', '/users/me', { token: sessionOld.accessToken })).status === 401);
 check('Mật khẩu cũ không đăng nhập được', (await login(emailC)).status === 401);
 check('Mật khẩu mới đăng nhập được', (await login(emailC, 'MatKhauMoi9')).status === 200);
 
@@ -124,19 +134,23 @@ r = await api('POST', '/users/me/sessions/revoke', { token: s1.accessToken });
 check('Đăng xuất mọi thiết bị → thu hồi ≥ 2 phiên', r.status === 200 && r.body.revokedSessions >= 2, JSON.stringify(r.body));
 r = await api('POST', '/auth/refresh', { body: { refreshToken: s2.refreshToken } });
 check('Phiên ở thiết bị khác không refresh được nữa', r.status === 401);
+r = await api('GET', '/users/me', { token: s2.accessToken });
+check('… access token đang dùng ở thiết bị khác bị chặn NGAY (không chờ hết hạn)', r.status === 401, r.body?.message);
 const s3 = (await login(emailD)).body;
 r = await api('POST', `/users/${s3.user.id}/sessions/revoke`, { token: s3.accessToken });
 check('Khách gọi API thu hồi phiên người khác → 403 ACCESS_DENIED', r.status === 403 && r.body.code === 'ACCESS_DENIED', r.body.code);
 r = await api('POST', `/users/${s3.user.id}/sessions/revoke`, { token: ADMIN });
 check('ADMIN thu hồi phiên của user (có audit)', r.status === 200 && r.body.revokedSessions >= 1, JSON.stringify(r.body));
 check('… refresh của user bị từ chối', (await api('POST', '/auth/refresh', { body: { refreshToken: s3.refreshToken } })).status === 401);
+check('… access token của user bị chặn ngay', (await api('GET', '/users/me', { token: s3.accessToken })).status === 401);
+const s3b = (await login(emailD)).body; // đăng nhập lại để dùng tiếp
 
 console.log('== Mã lỗi theo Phụ lục B');
 r = await api('GET', '/users/me');
 check('Không token → 401 AUTHENTICATION_REQUIRED', r.status === 401 && r.body.code === 'AUTHENTICATION_REQUIRED', r.body.code);
 r = await api('GET', '/khong-co-route');
 check('Route không tồn tại (Gateway) → 404 RESOURCE_NOT_FOUND', r.status === 404 && r.body.code === 'RESOURCE_NOT_FOUND', r.body.code);
-r = await api('GET', '/orders/manage', { token: s3.accessToken });
+r = await api('GET', '/orders/manage', { token: s3b.accessToken });
 check('Khách gọi API nhân viên → 403 ACCESS_DENIED', r.status === 403 && r.body.code === 'ACCESS_DENIED', r.body.code);
 
 // ======================================================================= Catalog
